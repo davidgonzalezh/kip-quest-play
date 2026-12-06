@@ -14,6 +14,11 @@ An original 16-bit style platformer: eight worlds, secrets, fortresses and bosse
 <img src="screenshots/boss1.png" width="256" alt="A castle boss">
 <img src="screenshots/secret.png" width="256" alt="A secret course">
 </p>
+<p>
+<img src="screenshots/story-intro.png" width="256" alt="The story">
+<img src="screenshots/comet-shard.png" width="256" alt="Comet Shard star power">
+<img src="screenshots/smooth-reef.png" width="256" alt="SMOOTH graphics">
+</p>
 
 | Action | Keyboard | Gamepad | Phone / tablet |
 | --- | --- | --- | --- |
