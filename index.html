@@ -10918,7 +10918,12 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   // keys only reach an embedded page once it has focus: say so instead of ignoring them
   const focusBtn = document.getElementById('focus');
   focusBtn.addEventListener('click', () => { window.focus(); Sound.unlock(); focusBtn.hidden = true; });
-  setInterval(() => { focusBtn.hidden = document.hasFocus(); }, 300);
+  // only until the first key or click: after that the player knows, and the hint must not cover the HUD
+  let gotInput = false;
+  const firstInput = () => { gotInput = true; focusBtn.hidden = true; };
+  window.addEventListener('keydown', firstInput, { once: true });
+  window.addEventListener('pointerdown', firstInput, { once: true });
+  setInterval(() => { focusBtn.hidden = gotInput || document.hasFocus(); }, 300);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && Game.state === 'play' && !Game.player.dead) Game.paused = true;
   });
