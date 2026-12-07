@@ -132,9 +132,9 @@ const Input = {
       if (!p) continue;
       const B = (i) => p.buttons[i] && p.buttons[i].pressed;
       const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
-      if (B(0)) s.jump = true;
-      if (B(1)) s.twirl = true; // the spare face button (Super NES A): the twirl hop
-      if (B(2) || B(3)) s.run = true;
+      if (B(0) || B(1)) s.jump = true;
+      if (B(3)) s.twirl = true; // the top face button (Super NES X): the twirl hop
+      if (B(2)) s.run = true;
       if (B(9)) s.start = true;
       if (B(4)) s.prev = true;
       if (B(5)) s.next = true;
@@ -5943,7 +5943,7 @@ const TRACKS = {
   // a fortress falls: a snare roll and brass in D minor that turns to D major
   fortressclear: { spm: 400, loop: false, ch: [
     { w: 'p25', i: 'brass', p: 0.3, v: 0.16, n: 'd5 . d5 d5 a5 - - . g5 . f5 . e5 . c5 . d5 - f#5 - a5 - d6 - - - - - - . . .' },
-    { w: 'p12', i: 'organ', p: -0.4, v: 0.08, n: 'a4 . a4 a4 f5 - - . e5 . d5 . c5 . a4 . a4 - d5 - f#5 - a5 - - - - - - . . .' },
+    { w: 'p12', i: 'organ', p: -0.4, v: 0.08, n: 'a4 . a4 a4 f5 - - . e5 . d5 . c5 . a4 . a4 - d5 - f#5 - a5 - - - - . . . . .' },
     { w: 'tri', i: 'bass', v: 0.3, n: 'd3 . d3 . d3 . . . bb2 - - - c3 - - - d3 . . . d3 . a2 . d3 - - - - - . .' },
     { w: 'drum', v: 0.2, n: 's s s s k . . . s . s . k . s . k . . . k . s s c - - - - - . .' },
   ] },
@@ -9688,15 +9688,15 @@ const WORLD_KIT = {
 // leaping fish. [kind, options]; the lists turn from course to course, so
 // each world shows all of its kinds. (Underwater courses keep their sea foes.)
 const BEASTS = {
-  1: { walk: [['huffworm'], ['masq', { v: 1 }], ['boomberry'], ['masq', { v: 0 }]], fly: [['skysnail', { axis: 'x' }]] },
+  1: { walk: [['huffworm'], ['masq', { v: 1 }], ['wbumbler'], ['boomberry'], ['masq', { v: 0 }], ['wbumbler']], fly: [['skysnail', { axis: 'x' }]] },
   2: { walk: [['cactus', { n: 3 }], ['quill'], ['masq', { v: 3 }], ['mallet']], fly: [] },
-  3: { walk: [['brute'], ['scowlet'], ['boulder'], ['quill']], fly: [], pit: [['gleapfin']] },
+  3: { walk: [['brute'], ['rushback'], ['scowlet'], ['wallbreaker'], ['boulder'], ['quill']], fly: [], pit: [['gleapfin']] },
   4: { walk: [['frost'], ['kettle'], ['masq', { v: 2 }], ['quill']], fly: [] },
   5: { walk: [['boomberry'], ['kettle'], ['masq', { v: 1 }]], fly: [['skysnail']], pit: [['leapfin']] },
-  6: { walk: [['cinder'], ['bones'], ['kettle'], ['scowlet'], ['boomberry']], fly: [] },
-  7: { walk: [['hook'], ['brute'], ['masq', { v: 3 }]], fly: [['skysnail', { axis: 'x' }], ['skysnail', { red: true }]] },
-  8: { walk: [['bones'], ['mage'], ['huffworm'], ['hook']], fly: [['shade']] },
-  9: { walk: [['mage'], ['brute'], ['boulder'], ['bones'], ['cinder'], ['mallet']], fly: [['shade', { big: true }]] },
+  6: { walk: [['cinder'], ['bones'], ['seeker'], ['kettle'], ['scowlet'], ['boomberry']], fly: [] },
+  7: { walk: [['hook'], ['rushback'], ['brute'], ['masq', { v: 3 }]], fly: [['skysnail', { axis: 'x' }], ['skysnail', { red: true }]] },
+  8: { walk: [['bones'], ['fogpuff'], ['mage'], ['lurkshade'], ['huffworm'], ['kettle'], ['hook']], fly: [['shade'], ['fogpuff']] },
+  9: { walk: [['mage'], ['wallbreaker'], ['brute'], ['seeker'], ['boulder'], ['bones'], ['cinder'], ['mallet']], fly: [['shade', { big: true }]] },
   10: { walk: [['frost'], ['boulder'], ['cactus', { n: 4 }], ['quill'], ['scowlet'], ['mage'], ['brute'], ['bones']], fly: [['shade'], ['skysnail', { red: true }]], pit: [['leapfin'], ['gleapfin']] },
 };
 // (aboard an airship: the deck crew throws thorn hooks)
@@ -9850,6 +9850,36 @@ const CHUNKS = {
     C.b.ent(x + n + 13, C.gy - 1, 'G');
     C.b.put(x + n + 20, C.gy - 1, 'q q');
     return n + 25;
+  },
+  // TEACHING: a hill to run over, then a long slope down into a line of foes
+  // (Down on a slope: the belly slide knocks them out)
+  slopeSlide(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 31);
+    b.hill(x + 2, gy - 1, 3, 3);
+    b.put(x + 5, gy - 5, 'ooo');
+    b.slope(x + 13, gy - 1, 4, 1);
+    b.rect(x + 17, gy - 4, x + 18, gy - 1, '#');
+    b.slope(x + 19, gy - 1, 4, -1);
+    C.signs = C.signs || [];
+    C.signs.push({ x: x + 13, y: gy - 8, text: 'DOWN ON A SLOPE: SLIDE' });
+    C.foe(x + 25); C.foe(x + 28);
+    return 32;
+  },
+  // TEACHING: a power block, then a hill with a floor of plain crates in its
+  // top over a pocket of coins (a big Kip's twirl hop breaks through)
+  twirlCrates(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 21);
+    b.put(x + 2, gy - 4, 'M');
+    b.hill(x + 7, gy - 1, 3, 7);
+    b.rect(x + 11, gy - 2, x + 15, gy - 1, '.');
+    b.put(x + 11, gy - 1, 'ooooo');
+    b.put(x + 12, gy - 2, 'ooo');
+    b.put(x + 12, gy - 3, 'BBB');
+    C.signs = C.signs || [];
+    C.signs.push({ x: x + 1, y: gy - 8, text: 'BIG KIP: V TWIRL BREAKS CRATES' });
+    return 22;
   },
   checkpoint(C, x) {
     C.gnd(x, x + 7);
@@ -12250,6 +12280,8 @@ function planDesigned(C, R) {
   if (g.b === 'vault' && !fort) at(0.63, 'vault');
   if (R.secret) at(0.67, 'secretExit');
   if (R.maze) at(0.7, 'mazeRooms');
+  // (teaching chunks: [fraction, chunk name] pairs, R.teach)
+  for (const [f, name] of R.teach || []) at(f, name);
   if (g.c) at(0.76, g.c);
   at(0.81, S + 2);
   at(0.9, S + 3);
@@ -12266,6 +12298,82 @@ function gemCurtain(C, x) {
   for (let y = 0; y < C.h; y++) if (!'.o'.includes(C.b.rows[y][x - 1] || '.')) { top = Math.min(top, y); break; }
   if (top - 4 >= 1) C.b.rect(x, 0, x + 1, top - 4, 'X');
 }
+
+// Bestiary kinds that need a particular spot, put in after a course is built
+// (no random numbers: the layout stays the same). They look for their spot in
+// the finished rows, away from the start and the goal:
+//   kettle {ceil}: under a ceiling (World 4 caves, World 8); emberwheel: round
+//   a lone block in the air (6, 9); lunger: in a lava pool (9, castles);
+//   railfuzz: circling a prize block (6, 7); shadering / train: in open air
+//   (8, the Secret Zone); wingback: a ride over an airship gap (7, 9); the sea
+//   kinds under water (5); a Lumo at the start of a few courses (2-9); the Boot
+//   Steed once, in 3-2, between two spike floors.
+function placeRoster(C, R, w) {
+  const b = C.b, rows = b.rows, gy = C.gy, h = C.h, W = C.world, n = parseInt(C.key.split('-')[1], 10) || 0;
+  const at = (x, y) => (rows[y] || [])[x], x0 = 24, x1 = w - 34;
+  // (never inside a star gem chunk: its climb stays as built)
+  const used = new Set(), M = C.marks || [];
+  M.forEach((m, i) => { if (/^gem/.test(m.name)) for (let q = m.x - 6; q < (M[i + 1] ? M[i + 1].x : w) + 6; q++) used.add(q); });
+  const free = (x) => ![x - 3, x - 2, x - 1, x, x + 1, x + 2, x + 3].some((q) => used.has(q));
+  const find = (test, from = x0, step = 1) => { for (let x = from; x < x1; x += step) for (let y = 1; y < h; y++) if (free(x) && test(x, y)) { used.add(x); return [x, y]; } return null; };
+  const put = (spot, kind, o) => { if (spot) b.foe(spot[0], spot[1], kind, o || {}); return !!spot; };
+  const open = (x, y) => at(x, y) === '.';
+  if (R.water) {
+    if (W === 5 || W === 10) {
+      const wet = (x, y) => at(x, y) === 'w' && at(x, y - 1) === 'w' && at(x + 1, y) === 'w' && y >= 6;
+      put(find(wet, x0 + 20), 'spinefish');
+      put(find(wet, Math.floor(w * 0.35)), 'jellybrood', { n: 4 });
+      put(find(wet, Math.floor(w * 0.55)), 'dozefish');
+      if (/night/.test(R.theme) || n === 4 || n === 6) put(find(wet, Math.floor(w * 0.7)), 'glowfin');
+    }
+    return;
+  }
+  if (R.ceiling && (W === 4 || W === 8 || W === 10) && !R.castle) {
+    // a ceiling row over open floor, three tiles from any wall
+    const under = (x, y) => y === 2 && !open(x, 1) && open(x, 2) && open(x, 3) && open(x, 4) && at(x, gy) === '#' && open(x - 1, 2) && open(x + 1, 2);
+    put(find(under, Math.floor(w * 0.3)), 'kettle', { ceil: true });
+    put(find(under, Math.floor(w * 0.65)), 'kettle', { ceil: true });
+  }
+  if ((W === 6 || W === 9 || W === 10) && !R.airship) {
+    // a lone block in the air (open all round)
+    const lone = (x, y) => 'X?B'.includes(at(x, y)) && [[-1, 0], [1, 0], [0, -1], [0, 1], [0, 2]].every(([dx, dy]) => open(x + dx, y + dy)) && y < gy - 2;
+    put(find(lone, Math.floor(w * 0.2)), 'emberwheel', { dir: 1 });
+  }
+  if ((W === 9 || W === 10 || R.castle) && !R.airship) {
+    const pool = (x, y) => at(x, y) === 'L' && open(x, y - 1) && at(x + 1, y) === 'L' && at(x - 1, y) === 'L';
+    put(find(pool, Math.floor(w * 0.3)), 'lunger');
+  }
+  if ((W === 6 || W === 7 || W === 10) && !R.airship) {
+    // a prize block with room round it for a circle of two tiles
+    const ring = (x, y) => at(x, y) === '?' && y >= 5 && y <= gy - 3 && [-2, -1, 1, 2].every((d) => open(x + d, y) && open(x, y + d));
+    put(find(ring, Math.floor(w * 0.4)), 'railfuzz', { r: 2 });
+  }
+  if ((W === 8 || W === 10) && !R.airship) {
+    // open air seven tiles across and seven high over the floor
+    const air = (cx, cy) => cy === gy - 5 && [-3, -2, -1, 0, 1, 2, 3].every((dx) => [-3, -2, -1, 0, 1, 2, 3].every((dy) => open(cx + dx, cy + dy)));
+    put(find(air, Math.floor(w * 0.25)), 'shadering', { n: 6, r: 3 });
+    const box = (x, y) => y === gy - 5 && [0, 1, 2, 3, 4, 5, 6, 7].every((dx) => [0, 1, 2, 3, 4].every((dy) => open(x + dx, y + dy - 1)));
+    if (W === 8 && n % 2 === 0) put(find(box, Math.floor(w * 0.6)), 'shadering', { train: true, w: 6, h: 3, n: 5 });
+  }
+  if (R.airship && !R.convoy && (W === 7 || W === 9)) {
+    // a gap in the deck at least four wide: the beetle sets off from its near side
+    const gap = (x, y) => y === gy - 2 && !SOLIDISH(at(x, gy)) && !SOLIDISH(at(x + 1, gy)) && !SOLIDISH(at(x + 2, gy)) && !SOLIDISH(at(x + 3, gy)) && SOLIDISH(at(x - 1, gy)) && [0, 1, 2].every((d) => open(x + d, y));
+    put(find(gap, Math.floor(w * 0.3)), 'wingback', { dir: 1, speed: 0.8 });
+  }
+  if (W >= 2 && W <= 9 && !R.airship && !R.castle && !R.fort && (n === 2 || n === 6)) {
+    if (open(6, gy - 1) && at(6, gy) === '#') { b.foe(6, gy - 1, 'lumo'); used.add(6); }
+  }
+  if (C.key === '3-2') {
+    // the Boot Steed on a flat stretch, a spike floor on each side
+    const flat = (x, y) => y === gy - 1 && [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].every((d) => open(x + d, y) && open(x + d, y - 1) && at(x + d, gy) === '#');
+    const s = find(flat, Math.floor(w * 0.15));
+    if (s) {
+      b.foe(s[0], s[1], 'boot');
+      for (const d of [-5, -4, 4, 5]) b.set(s[0] + d, gy, '^');
+    }
+  }
+}
+const SOLIDISH = (c) => !!c && !'.ow-'.includes(c);
 
 // A hand-built opening (R.prefix = { key, w, tags, areas, warps, gems }): the
 // first w columns of a World 1 course as it was first built (LEVELS[key] of
@@ -12421,6 +12529,7 @@ function compileCourse(key, R) {
   else {
     w = R.sig ? compileDesigned(C, R) : compileClassic(C, R);
     finishMain(C, R, w);
+    if (R.sig) placeRoster(C, R, w);
   }
   // copy into a builder of the exact width
   const rows = C.b.rows.map((r) => r.slice(0, w));
@@ -12483,7 +12592,7 @@ function compileCourse(key, R) {
   if (castle) { def.castle = true; def.boss = R.boss || CASTLE_BOSS[C.world]; }
   if (fort) { def.fortress = true; def.boss = R.boss || 'knight'; }
   // an airship counts as a fortress (its captain waits in the cabin)
-  if (R.airship && !R.convoy) { def.fortress = true; def.airship = true; def.boss = 'cabin'; }
+  if (R.airship && !R.convoy) { def.fortress = true; def.airship = true; def.boss = R.boss || 'cabin'; }
   return def;
 }
 
@@ -12568,7 +12677,7 @@ const W1_PREFIX_1 = {
 };
 const DESIGN = {
   1: [
-    ['1-1', 'SUNNY MEADOW', 'burrow', 'meadow', { prefix: W1_PREFIX_1, maxGap: 3, hiddenPower: false, comet: false, quake: false, gems: { a: null, b: null, c: 'gemShell' } }],
+    ['1-1', 'SUNNY MEADOW', 'burrow', 'meadow', { prefix: W1_PREFIX_1, maxGap: 3, hiddenPower: false, comet: false, quake: false, gems: { a: null, b: null, c: 'gemShell' }, teach: [[0.42, 'slopeSlide'], [0.64, 'twirlCrates']] }],
     ['1-2', 'HOLLOW CAVERN', 'saws', 'cave', { prefix: { key: '1-2', w: 65 }, maxGap: 4 }],
     ['1-3', 'BREEZY HEIGHTS', 'spin', 'cliff', { maxGap: 4, heaven: 'brick' }],
     ['1-4', 'TIDE POOLS', 'current', 'water', { maxGap: 4 }],
@@ -12602,7 +12711,7 @@ const DESIGN = {
     ['3-8', 'ROOT MINE', 'crush', 'cave:mine'],
     ['3-S', 'GIANT BAZAAR', 'bazaar', 'ruins'],
     ['3-V', 'TOPPLING TOWERS', 'mirage', 'giant'],
-    ['3-F', 'OAKHEART FORT', 'spin', 'fortress'],
+    ['3-F', 'OAKHEART FORT', 'spin', 'fortress', { boss: 'bloomjaw' }],
     ['3-A', 'BEANSTALK BARGE', 'airship', 'airship'],
     ['3-C', 'BOULDERBEARD HALL', 'press', 'castle'],
   ],
@@ -12737,6 +12846,8 @@ function designRecipe(w, key, name, sig, theme, extra) {
   // on they speed up toward the brisk pace of the classic airship, and grow
   // longer so the ride still lasts)
   if (air) Object.assign(R, { airship: true, scroll: AIR_SCROLL[w] || 0.55, w: w >= 5 ? 360 : 300 });
+  // (the rival, THORN MARSHAL, waits in the cabins of worlds 3, 5, 7 and 9)
+  if (air && [3, 5, 7, 9].includes(w)) R.boss = 'rival';
   // a convoy (SIEGE WAGONS): an autoscrolling ground course of war wagons, with a goal gate
   // (its third gem: a whirlwind ride, not a crate vault a small Kip cannot open in passing)
   if (sig === 'convoy') Object.assign(R, { airship: true, convoy: true, scroll: 0.6, pool: CONVOY_POOL, w: 380 });
@@ -21868,6 +21979,9 @@ class ShadeRing extends Enemy {
     this.train = train; this.n = n; this.R = R; this.pw = w; this.ph = h; this.ox = x; this.oy = y; this.dir = o.dir || 1;
     this.speed = o.speed || 0.012; this.stompable = false; this.glow = 30;
     this.immune = { spark: true, bump: true, shell: true, spin: true, quake: true, blast: true, comet: true };
+    // (its box is the whole ring: as no enemy, sparks and shells fly on through
+    // its empty middle; it stings Kip itself, in update)
+    this.isEnemy = false;
   }
   // the ghosts' centres now
   ghosts() {
@@ -21892,12 +22006,14 @@ class ShadeRing extends Enemy {
     }
     return out;
   }
-  update() { this.t++; }
-  touchPlayer(p) {
-    if (p.comet > 0) return;
+  update() {
+    this.t++;
+    const p = this.game.player;
+    if (p.dead || p.comet > 0 || !overlap(p, this)) return;
     const b = kipBox(p);
     if (this.ghosts().some(([x, y]) => circleHits(x, y, 6, b))) p.hurt();
   }
+  touchPlayer() {}
   hitBy() { return false; }
   draw(ctx, cx, cy) {
     const s = art('blushade', Math.floor(this.t / 10) % 2, 16, 16, 0), p = this.game.player;
@@ -22174,8 +22290,11 @@ class MagmaLunger extends Enemy {
 
 // Rail Fuzz: a crackling ball of static that rides a closed loop forever:
 // o.path, tile points it runs between in order (and back to the first), or
-// o.r, a circle of r tiles round its spot (o.dir, o.speed). Any touch stings;
-// sparks pass through it; a shell or the comet power breaks it.
+// o.r, a circle of r tiles round its spot (o.dir, o.speed); or o.track, a guide
+// track of the area (the number AreaBuilder.track returns, src/world.js): it
+// runs round it if the track loops, else back and forth between its ends (o.at
+// = where it starts, 0..1 along the track). Any touch stings; sparks pass
+// through it; a shell or the comet power breaks it.
 class RailFuzz extends Enemy {
   constructor(g, x, y, o = {}) {
     super(g, x + 2, y + 2, 12, 12);
@@ -22183,10 +22302,13 @@ class RailFuzz extends Enemy {
     this.path = o.path ? o.path.map(([tx, ty]) => [tx * TILE + 8, ty * TILE + 8]) : null;
     this.R = (o.r || 2) * TILE; this.s = 0; this.stompable = false; this.spiky = true; this.glow = 24;
     this.immune = { spark: true, bump: true, spin: true };
+    this.tr = o.track !== undefined && this.lv.tracks ? this.lv.tracks[o.track] || null : null;
+    if (this.tr) { this.path = null; this.s = clamp(o.at || 0, 0, 1) * this.tr.len; }
     if (this.path) { this.legs = this.path.map((a, i) => { const b = this.path[(i + 1) % this.path.length]; return Math.hypot(b[0] - a[0], b[1] - a[1]); }); this.len = this.legs.reduce((a, b) => a + b, 0); }
   }
   // its centre at distance s along the loop
   at(s) {
+    if (this.tr) { const q = trackAt(this.tr, s); return [q.x, q.y]; }
     if (!this.path) { const a = (this.dir * s) / this.R; return [this.ox + Math.cos(a) * this.R, this.oy + Math.sin(a) * this.R]; }
     let k = ((s % this.len) + this.len) % this.len, i = 0;
     while (k > this.legs[i]) { k -= this.legs[i]; i = (i + 1) % this.legs.length; }
@@ -22195,7 +22317,12 @@ class RailFuzz extends Enemy {
   }
   update() {
     this.t++;
-    this.s += this.speed * (this.path ? this.dir : 1);
+    if (this.tr && !this.tr.loop) {
+      // back and forth between the ends of an open track
+      this.s += this.speed * this.dir;
+      if (this.s > this.tr.len) { this.s = 2 * this.tr.len - this.s; this.dir = -1; }
+      if (this.s < 0) { this.s = -this.s; this.dir = 1; }
+    } else this.s += this.speed * (this.path || this.tr ? this.dir : 1);
     const [x, y] = this.at(this.s);
     this.x = x - 6; this.y = y - 6;
   }
@@ -23733,12 +23860,15 @@ const WorldMap = {
   camX(kx) { return clamp(Math.round(kx - VW / 2), 0, Math.max(0, (this.rows ? this.rows[0].length : 16) * 16 - VW)); },
   route(fromId, dx, dy) {
     const n = this.nodes[fromId];
+    if (!n) return null;
     let px = n.x, py = n.y, x = n.x + dx, y = n.y + dy;
     if (!this.isPath(x, y)) return null;
     const path = [[n.x, n.y], [x, y]];
     for (let guard = 0; guard < 200; guard++) {
       const c = this.cell(x, y), pn = this.panelAt(x, y);
-      if (pn) return { to: pn.id, path };
+      // (map-feature stops, ids 'mf...', are not in this.nodes: they are routed by
+      // the secrets agent's overlay, src/mapfeat.js; here a road runs on past them)
+      if (pn && (this.nodes[pn.id] || !/^mf/.test(pn.id))) return { to: pn.id, path };
       if (this.keys[c] !== undefined) return { to: c, path };
       let next = null;
       for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -24955,7 +25085,9 @@ const Game = {
     const before = courseChecklist(this.levelKey, this.save), after = courseChecklist(this.levelKey, this.save, run);
     this.clearInfo.news = guided ? [] : after.filter((it, i) => it.got && !before[i].got && it.id !== 'clear').map((it) => it.label);
     Sound.tempo = 1;
-    Sound.play(this.castle ? 'worldclear' : 'clear');
+    // (a castle: the world clear; a secret goal: its own jingle; a fortress or an airship: the fortress clear)
+    const LD = LEVELS[this.levelKey];
+    Sound.play(this.castle ? 'worldclear' : secret && !guided ? 'secretexit' : LD.fortress || LD.airship ? 'fortressclear' : 'clear');
     // the Gold Gondola quest: the Gondola Bell rings at the goal (gondolaOmen)
     if (this.gondolaRings()) {
       this.clearInfo.bell = true;
@@ -25725,7 +25857,7 @@ const Game = {
     this.panel(ctx, 4, hy, VW - 8, 36, 0.7);
     drawText(ctx, 'ARROWS/WASD MOVE  Z/SPACE JUMP  X/SHIFT RUN', VW / 2, hy + 5, PAL.w, 1, 'center');
     drawText(ctx, 'ENTER PAUSE (SATCHEL ON THE MAP)  C DROP READY ITEM', VW / 2, hy + 15, PAL.w, 1, 'center');
-    drawText(ctx, (this.codes.soundtest ? 'V TWIRL HOP  M MUTE  C HERE: SOUND TEST' : 'V/L TWIRL HOP  M MUTE'), VW / 2, hy + 25, PAL.G, 1, 'center');
+    drawText(ctx, (this.codes.soundtest ? 'V/PAD X TWIRL  M MUTE  C HERE: SOUND TEST' : 'V/L OR PAD X TWIRL HOP  M MUTE'), VW / 2, hy + 25, PAL.G, 1, 'center');
     const on = this.activeCodeNames();
     if (on.length) drawText(ctx, 'CODES: ' + on.join(', '), VW / 2, hy + 39, PAL.Y, 1, 'center');
   },
