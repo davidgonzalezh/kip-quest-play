@@ -23859,16 +23859,16 @@ const WorldMap = {
   // the horizontal scroll of a map wider than the screen, following Kip
   camX(kx) { return clamp(Math.round(kx - VW / 2), 0, Math.max(0, (this.rows ? this.rows[0].length : 16) * 16 - VW)); },
   route(fromId, dx, dy) {
-    const n = this.nodes[fromId];
+    // (map-feature stops, ids 'mf...', are not in this.nodes: they come from the
+    // secrets agent's overlay, src/mapfeat.js; an id found nowhere has no roads)
+    const n = this.nodes[fromId] || (typeof MapFeat !== 'undefined' ? MapFeat.byId(fromId) : null);
     if (!n) return null;
     let px = n.x, py = n.y, x = n.x + dx, y = n.y + dy;
     if (!this.isPath(x, y)) return null;
     const path = [[n.x, n.y], [x, y]];
     for (let guard = 0; guard < 200; guard++) {
       const c = this.cell(x, y), pn = this.panelAt(x, y);
-      // (map-feature stops, ids 'mf...', are not in this.nodes: they are routed by
-      // the secrets agent's overlay, src/mapfeat.js; here a road runs on past them)
-      if (pn && (this.nodes[pn.id] || !/^mf/.test(pn.id))) return { to: pn.id, path };
+      if (pn) return { to: pn.id, path };
       if (this.keys[c] !== undefined) return { to: c, path };
       let next = null;
       for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -24786,6 +24786,9 @@ const Game = {
     if (this.state === 'play') {
       // the ready item is chosen on the map; in a course Select / C only drops it
       if (Input.pressed('drop') && !this.dropItem()) Sound.sfx('bump');
+      // L / R (Q / E) choose the ready item in a course too
+      if (Input.pressed('prev')) this.cycleReady(-1);
+      if (Input.pressed('next')) this.cycleReady(1);
       // items that did not fit in the satchel float down one by one
       if (this.dropQueue.length && !p.warp && this.stateT % 50 === 0 && !this.ents.some((e) => e instanceof SatchelDrop && !e.dead)) this.spawnDrop(this.dropQueue.shift());
     }
