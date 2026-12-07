@@ -8285,6 +8285,10 @@ class Level {
     if (isSlope(id)) row = ty;
     else if (SOLID[id] && isSlope(this.get(tx, ty - 1))) row = ty - 1;
     else if (!SOLID[id] && isSlope(this.get(tx, ty + 1))) row = ty + 1;
+    // (a ramp with air under it: the feet just sank below the slope tile above
+    // them, walking up from one slope tile to the next; the caller still checks
+    // that the floor line is near the feet)
+    else if (!SOLID[id] && isSlope(this.get(tx, ty - 1)) && bottom - ty * TILE < TILE / 2) row = ty - 1;
     if (row < 0) return null;
     const sid = this.get(tx, row);
     return { y: (row + 1) * TILE - slopeH(sid, px - tx * TILE), id: sid, tx, ty: row };
@@ -9913,6 +9917,82 @@ const CHUNKS = {
     C.signs = C.signs || [];
     C.signs.push({ x: x + 1, y: gy - 8, text: 'BIG KIP: V TWIRL BREAKS CRATES' });
     return 22;
+  },
+  // MECHANICS (each beside the way on; the floor stays a plain run)
+  // a trellis over the floor with a flip panel and a Latch Bug crawling on it;
+  // coins on the far side of the fence and over its top
+  trellisWall(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 17);
+    b.put(x + 9, gy - 6, 'ooo');
+    b.put(x + 6, gy - 9, 'oooooo');
+    b.fence(x + 4, gy - 8, x + 13, gy - 3);
+    b.flipPanel(x + 8, gy - 6);
+    b.fenceFoe(x + 6, gy - 4, { axis: 'h', dir: 1 });
+    return 18;
+  },
+  // the toggle bell: a cage of red blocks round coins, steps of blue blocks
+  // up to it (hit the bell: the red open, the blue go solid)
+  bellCage(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 17);
+    b.bell(x + 3, gy - 4);
+    b.toggleBlocks(x + 6, gy - 5, x + 6, gy - 5, 'blue');
+    b.toggleBlocks(x + 8, gy - 7, x + 8, gy - 7, 'blue');
+    b.toggleBlocks(x + 10, gy - 10, x + 14, gy - 10, 'red');
+    b.toggleBlocks(x + 10, gy - 9, x + 10, gy - 8, 'red');
+    b.toggleBlocks(x + 14, gy - 9, x + 14, gy - 8, 'red');
+    b.toggleBlocks(x + 10, gy - 7, x + 14, gy - 7, 'blue');
+    b.put(x + 11, gy - 8, 'ooo');
+    b.put(x + 11, gy - 9, 'ooo');
+    C.foe(x + 15);
+    return 18;
+  },
+  // a lift on a guide track: it waits for Kip on a short pit, then climbs to
+  // a coin ledge high over the way
+  trackLift(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 3);
+    b.rect(x + 4, gy, x + 6, C.h - 1, '.'); C.pitFloor(x + 4, x + 6);
+    C.gnd(x + 7, x + 19);
+    const t = b.track([[x + 2, gy - 2], [x + 8, gy - 8], [x + 14, gy - 8]]);
+    b.rider(t, 'lift', { start: 'touch', speed: 1 });
+    b.rect(x + 15, gy - 8, x + 18, gy - 8, 'X');
+    b.put(x + 15, gy - 9, 'oooo');
+    C.foe(x + 17);
+    return 20;
+  },
+  // balance scales over a short pit: one lift sinks, the other rises to a ledge of coins
+  scalesLedge(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 4);
+    b.rect(x + 5, gy, x + 7, C.h - 1, '.'); C.pitFloor(x + 5, x + 7);
+    C.gnd(x + 8, x + 21);
+    b.scales(x + 10, x + 15, gy - 3, { range: 3 });
+    b.rect(x + 16, gy - 8, x + 19, gy - 8, 'X');
+    b.put(x + 16, gy - 9, 'oooo');
+    return 22;
+  },
+  // a seesaw on the floor: the high end lifts Kip toward the coins
+  seesawLedge(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 17);
+    b.seesaw(x + 7, gy - 2, { half: 3 });
+    b.rect(x + 12, gy - 7, x + 15, gy - 7, 'X');
+    b.put(x + 12, gy - 8, 'oooo');
+    C.foe(x + 16);
+    return 18;
+  },
+  // a lava raft on a short lava pool; coins over the pool
+  lavaRaft(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 3);
+    b.rect(x + 4, gy, x + 6, C.h - 1, '.');
+    b.rect(x + 4, gy + 1, x + 6, C.h - 1, 'L');
+    b.raft(x + 4, gy + 1, { dir: 1 });
+    C.gnd(x + 7, x + 10);
+    b.put(x + 4, gy - 4, 'ooo');
+    return 11;
   },
   checkpoint(C, x) {
     C.gnd(x, x + 7);
@@ -12408,6 +12488,39 @@ function placeRoster(C, R, w) {
 }
 const SOLIDISH = (c) => !!c && !'.ow-'.includes(c);
 
+// The suits (src/entities.js SUIT; a small Kip gets a Sunfruit from their
+// blocks): a prize block '?' a little before the stretch the suit is for turns
+// into the suit's block. [char, worlds, courses, chunks it helps with (null: a
+// water course from its start), soft ground only]
+const SUIT_BLOCKS = [
+  ['ψ', [5], [3, 4, 6], null, false],                                        // Reef Fins: the swim
+  ['χ', [4], [2, 5, 7], ['stepPits', 'island', 'runGap', 'flyers'], false],  // Frost Gem: frozen foes as stepping stones
+  ['π', [6], [1, 4, 7], ['gauntlet', 'troop'], false],                       // Stone Charm: the foe crowd
+  ['τ', [8, 9], [3, 5], ['gauntlet', 'troop'], false],                       // Mallet Belt: armoured foes (rare)
+  ['υ', [2, 3], [2, 5, 6], ['troop', 'gauntlet', 'flat', 'dunes'], true],    // Burrow Seed: under the foes, soft ground
+];
+const SOFT_THEMES = /^(meadow|desert|giant|cliff|wastes)/;
+function placeSuits(C, R, w) {
+  const n = parseInt(C.key.split('-')[1], 10) || 0, rows = C.b.rows, M = C.marks || [];
+  for (const [ch, worlds, courses, chunks, soft] of SUIT_BLOCKS) {
+    if (!worlds.includes(C.world) || !courses.includes(n)) continue;
+    if (soft && !SOFT_THEMES.test(R.theme || '')) continue;
+    if (!chunks && !R.water) continue;
+    // the stretch: the first such chunk past the first quarter (a water course: from x 20)
+    // (no such chunk in this course: the stretch after the lantern)
+    const cp = (M.find((m) => m.name === 'checkpoint') || {}).x;
+    const at = chunks ? (M.find((m) => chunks.includes(m.name) && m.x > w * 0.25) || {}).x || (cp !== undefined ? cp + 8 : undefined) : 20;
+    if (at === undefined) continue;
+    // the nearest prize block before it (up to 24 tiles back), else a new block
+    // over open floor a few tiles before it
+    let best = null;
+    for (let x = at + 6; x >= Math.max(1, at - 24) && !best; x--) for (let y = 1; y < C.h - 1; y++) if (rows[y][x] === '?') { best = [x, y]; break; }
+    const gy = C.gy, open = (x) => [gy - 6, gy - 5, gy - 4, gy - 3, gy - 2, gy - 1].every((y) => '.w'.includes((rows[y] || [])[x] || 'X')) && SOLIDISH(rows[gy][x]) && SOLIDISH(rows[gy][x - 1]) && SOLIDISH(rows[gy][x + 1]);
+    for (let x = at - 2; x >= at - 10 && !best; x--) if (open(x)) best = [x, gy - 4];
+    if (best) rows[best[1]][best[0]] = ch;
+  }
+}
+
 // A hand-built opening (R.prefix = { key, w, tags, areas, warps, gems }): the
 // first w columns of a World 1 course as it was first built (LEVELS[key] of
 // src/levels.js, still there while this course compiles): the attract demos
@@ -12563,10 +12676,12 @@ function compileCourse(key, R) {
     w = R.sig ? compileDesigned(C, R) : compileClassic(C, R);
     finishMain(C, R, w);
     if (R.sig) placeRoster(C, R, w);
+    if (R.sig) placeSuits(C, R, w);
   }
   // copy into a builder of the exact width
   const rows = C.b.rows.map((r) => r.slice(0, w));
-  const extra = C.b.extra.filter((e) => e.x < w);
+  // (a guide track has no x of its own: its points are checked instead)
+  const extra = C.b.extra.filter((e) => (e.x === undefined && e.pts ? e.pts.every((p) => p[0] < w) : e.x < w));
   const main = {
     w, h: C.h, theme, music: R.music || THEME_MUSIC[theme] || 'meadow',
     build(b) { for (let y = 0; y < rows.length; y++) b.rows[y] = rows[y].slice(); b.extra = extra.map((e) => Object.assign({}, e)); },
@@ -12649,7 +12764,7 @@ const COURSES = {
     gems: { a: 'gemPerch', b: 'vault', c: 'gemCrates' } },
   '2-3': { name: 'QUICKSAND FLATS', sig: 'sand', comet: true, quake: true, secret: true, theme: 'desert', stage: 3, w: 450, heaven: 'big', sun: true,
     pool: ['flat', 'dunes', 'troop', 'flyers', 'runGap', 'island', 'gauntlet', 'stepPits', 'devil', 'cannonPit', 'bridge'],
-    gems: { a: 'gemPerch', b: 'heaven', c: 'gemShell' } },
+    gems: { a: 'gemPerch', b: 'heaven', c: 'gemShell' }, teach: [[0.3, 'bellCage']] },
   '2-4': { name: 'MIRAGE STEPS', sig: 'mirage', theme: 'desert', stage: 4, w: 460, heaven: 'brick', rider: [0.3, 0.7], perch: 'R',
     pool: ['pillars', 'semis', 'sinkPit', 'troop', 'flyers', 'runGap', 'dunes', 'island', 'stepPits', 'trench', 'cannonPit', 'gauntlet'],
     gems: { a: 'gemPerch', b: 'vault', c: 'gemCape' } },
@@ -12771,7 +12886,7 @@ const DESIGN = {
     ['5-5', 'TIDEPOOL LIFTS', 'lift', 'reef', { tide: { low: 15, high: 10, period: 800 } }],
     ['5-6', 'SUNKEN GROTTO', 'eels', 'cave:lake'],
     ['5-7', 'KELP FOREST', 'gulp', 'water'],
-    ['5-8', 'SPOUT SPRINGS', 'spring', 'reef', { tide: { low: 15, high: 12, period: 700 } }],
+    ['5-8', 'SPOUT SPRINGS', 'spring', 'reef', { tide: { low: 15, high: 13, period: 700 } }],
     // (5-3 and 5-4 are under water: the third Comet Shard of the world is here)
     ['5-S', 'PEARL CAVERN', 'plant', 'cave', { comet: true }],
     ['5-V', 'MOONTIDE MIRAGE', 'mirage', 'reef:night'],
@@ -12913,6 +13028,20 @@ function designRecipe(w, key, name, sig, theme, extra) {
     delete R.ceiling;   // (room over the shore stair to climb out)
     R.gems = { a: 'gemTrench', b: 'vault', c: 'gemCrates' };
   }
+  // the classic mechanics (src/world.js), each in its worlds, always beside the
+  // way on (the floor stays a plain run): a trellis with a flip panel and a
+  // Latch Bug (worlds 3, 6, 8 and their castles), the toggle bell's coin cage
+  // (2-7), a lift on a guide track (6, 7, 9), balance scales and a seesaw (6, 7,
+  // 9), a lava raft in the castles of worlds 6-9
+  const mech = [];
+  const plain = !air && !R.water && sig !== 'convoy';
+  if (plain && [3, 6, 8].includes(w) && (n === 4 || castle)) mech.push('trellisWall');
+  if (plain && w >= 2 && w <= 7 && n === (w === 5 ? 2 : 3)) mech.push('bellCage');
+  if (plain && [6, 7, 9].includes(w) && n === 2) mech.push('trackLift');
+  if (plain && [6, 7, 9].includes(w) && n === 6) mech.push('scalesLedge');
+  if (plain && [6, 7, 9].includes(w) && n === 8) mech.push('seesawLedge');
+  if (plain && castle && w >= 6 && w <= 9) mech.push('lavaRaft');
+  if (mech.length) R.teach = (R.teach || []).concat(mech.map((m, k) => [k % 2 ? 0.62 : 0.3, m]));
   return Object.assign(R, extra || {});
 }
 for (const [w, list] of Object.entries(DESIGN)) for (const [key, name, sig, theme, extra] of list) COURSES[key] = designRecipe(+w, key, name, sig, theme, extra);
@@ -13396,6 +13525,8 @@ const SECRETS = (() => {
         'and SOUND TEST stays in the title menu of the Windows and browser versions.',
     });
   }
+  // the world map extras (src/mapfeat.js; when it loads after this file, it adds them itself)
+  if (typeof mapFeatSecrets === 'function') out.push(...mapFeatSecrets());
   return out;
 })();
 
@@ -15538,7 +15669,7 @@ class SparkShot extends Ent {
 //     BURROW_V for up to BURROW_T frames, nothing touches him, and jump (or
 //     the end of the time) pops him up BURROW_POP, knocking out the foes
 //     above (a 'bump' hit). Again after BURROW_COOL.
-// Sounds (placeholders for the sound engine): finkick, dash, iceshot,
+// Sounds (placeholders for the sound engine): dash, iceshot,
 // freezefoe, icebreak, thaw, statue, statueland, unstatue, mallet, guard,
 // dig, popup.
 // ---------------------------------------------------------------------------
@@ -25086,7 +25217,8 @@ const Game = {
       // Kip is through it: the boss stays out of sight, however fast the scroll)
       const a = lv.area.bossArena, stop = a && !this.bossLocked ? clamp((a + 1) * TILE - VW * 0.62, 0, maxX) : maxX;
       if (snap || this.scrollX === undefined) this.scrollX = clamp(p.x - 48, 0, stop);
-      else if (this.state === 'play' && !p.warp) this.scrollX = Math.min(stop, this.scrollX + lv.area.scroll);
+      // (once the gate shuts, the camera catches up with the arena at 3 px a frame: the whole crew wakes at once)
+      else if (this.state === 'play' && !p.warp) this.scrollX = Math.min(stop, this.scrollX + (a && this.bossLocked ? Math.max(3, lv.area.scroll) : lv.area.scroll));
       this.cam.x = this.scrollX;
     }
     let ty = this.camTY;
@@ -26069,6 +26201,8 @@ const Game = {
           ctx.fillStyle = PAL.k; ctx.fillRect(x + 18 + n * 6, 113, 5, 5);
           ctx.fillStyle = n < (st[k] || 0) ? PAL.y : PAL.K; ctx.fillRect(x + 19 + n * 6, 114, 3, 3);
         }
+        // mixed stamps (src/mapfeat.js): a teal bar under each kind of the set so far
+        if ((this.save.mixStamps || []).includes(k)) { ctx.fillStyle = PAL.c; ctx.fillRect(x + 2, 125, 12, 2); }
       });
     }
     if (this.paused) {
@@ -27379,6 +27513,123 @@ function mapFeatProblems() {
   return out;
 }
 
+// ---- the secrets guide (SECRETS in src/secrets.js) ---------------------------
+// the two nodes a road cell of world w runs between (along '+' cells)
+function featRoadEnds(w, x0, y0) {
+  const W = WORLDS[w - 1], R = W.rows, cell = (x, y) => (R[y] || '')[x] || '~', ends = [];
+  const seen = new Set([x0 + ',' + y0]);
+  let front = [[x0, y0]];
+  while (front.length) {
+    const next = [];
+    for (const [x, y] of front) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy, c = cell(nx, ny), k = nx + ',' + ny;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (W.nodes[c] !== undefined) ends.push(W.nodes[c]);
+        else if (c === '+') next.push([nx, ny]);
+      }
+    }
+    front = next;
+  }
+  return ends;
+}
+function mapFeatSecrets() {
+  const out = [], cn = (k) => (LEVELS[k] ? `${k} ${LEVELS[k].name}` : k), title = (t) => t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  const gifts = (it) => Object.keys(MAP_ITEM_GIFTS).filter((h) => MAP_ITEM_GIFTS[h] === it).map((h) => parseInt(h.slice(4), 10));
+  const worlds = (ns) => (ns.length > 1 ? ns.slice(0, -1).join(', ') + ' and ' + ns[ns.length - 1] : ns.join(''));
+  const pw = WORLDS.map((W, i) => i + 1).filter((w) => PATROLS.count(w) > 0);
+  if (pw.length) out.push({
+    world: pw[0], kind: 'patrol', name: 'THORN PATROLS', course: 'map',
+    hint: 'THE BARON\'S SOLDIERS WALK THE ROADS.',
+    how: `From World ${pw[0]} on, thorn soldiers walk the roads of the map (` +
+      [...new Set(pw.map((w) => PATROLS.count(w)))].map((n) => `${n} in World${pw.filter((w) => PATROLS.count(w) === n).length > 1 ? 's' : ''} ${worlds(pw.filter((w) => PATROLS.count(w) === n))}`).join(', ') +
+      '). After each finished course of their world they step one cell along the road. When Kip walks into one, a one-screen battle against Lobbers starts; ' +
+      'when no foe is left, the patrol\'s chest opens (a Tailwind Plume, a Swallow Horn or a suit, by turns) and that patrol is gone for good. ' +
+      'Losing a life leaves the patrol where it stood. A Lullaby Flute puts every patrol of the map to sleep: sleeping soldiers let Kip walk past.',
+  });
+  for (const [it, info] of Object.entries(MAP_ITEMS)) {
+    const ws = gifts(it);
+    if (!ws.length) continue;
+    const does = {
+      cracker: 'Use it (WEAR in the map satchel) while Kip stands on a node within three cells of a map boulder: the boulder breaks and a hut stands under it.',
+      flute: `Use it on the map: every thorn patrol of that map falls asleep for ${PATROLS.sleep} courses and lets Kip walk past.`,
+      mist: 'Use it on the map while Kip stands on a course he has not cleared: he may walk on past it once (the course stays uncleared).',
+      mooring: 'When Kip loses a life in an airship, the airship flies off to another spot of the road nearby. Use the hook on the map of that world: the airship stays put for good.',
+    }[it];
+    out.push({
+      world: ws[0], kind: 'map-item', name: info.name, course: `hut-${ws[0]}`,
+      hint: info.use + '.',
+      how: `The treasure hut of World${ws.length > 1 ? 's' : ''} ${worlds(ws)} gives a ${title(info.name)} along with the chest Kip picks. It works on the world map only. ${does}`,
+    });
+  }
+  for (const [ws, list] of Object.entries(MAP_FEATURES)) {
+    const w = +ws, W = WORLDS[w - 1];
+    if (!W) continue;
+    const done = new Set();
+    list.forEach((f) => {
+      const near = W.nodes[f.near];
+      if (f.kind === 'cannon') {
+        const S = (W.secrets || {})[f.near] || {};
+        out.push({
+          world: w, kind: 'cannon', name: 'SWIFT CANNON', course: 'map',
+          hint: 'A CANNON WAITS BY THE SECRET PATH.',
+          how: `Open the secret path to ${cn(near)}${S.from ? ` (the secret exit of ${cn(S.from)})` : ''}: a cannon stands next to that node. ` +
+            `Walk onto it and press Z: it fires Kip to World ${f.to}, and the world list of the start node goes up to World ${f.to}.`,
+        });
+      } else if (f.kind === 'shrine') {
+        const c = f.color.toUpperCase();
+        out.push({
+          world: w, kind: 'shrine', name: c + ' SHRINE', course: 'map',
+          hint: `A ${c} SHRINE STANDS BY ${near}.`,
+          how: `Next to ${cn(near)}, a small ${f.color} shrine stands off the road. Press Z on it to play its short course. ` +
+            `Once it is cleared, the ${f.color} shrine blocks of every course (dotted outlines until then) are solid for good.`,
+        });
+      } else if (f.kind === 'tunnel' && !done.has(f.pair)) {
+        done.add(f.pair);
+        const other = list.find((g) => g !== f && g.kind === 'tunnel' && g.pair === f.pair) || f;
+        out.push({
+          world: w, kind: 'tunnel', name: 'ROOT TUNNEL', course: 'map',
+          hint: 'ROOTS RUN UNDER THE MAP.',
+          how: `Two root tunnels join ${cn(near)} and ${cn(W.nodes[other.near])}. Once both courses are cleared, press Z on one tunnel and Kip comes out of the other, across the map.`,
+        });
+      } else if (f.kind === 'boulder') {
+        const ws2 = gifts('cracker');
+        out.push({
+          world: w, kind: 'rock-hut', name: 'HUT UNDER THE ROCK', course: 'map',
+          hint: 'A STONECRACKER OPENS THE ROCK.',
+          how: `A boulder lies next to ${cn(near)}. Stand on a node within three cells of it and use a Stonecracker from the satchel ` +
+            `(the treasure huts of World${ws2.length > 1 ? 's' : ''} ${worlds(ws2)} give them): the boulder breaks and a hut stands there. Its chest holds the ${title(ITEM_NAMES[f.prize])}.`,
+        });
+      } else if (f.kind === 'lucky') {
+        out.push({
+          world: w, kind: 'lucky-hut', name: 'LUCKY HUT', course: 'map',
+          hint: `THE SIGN BY ${near} READS ${f.coins}.`,
+          how: `A sign next to ${cn(near)} shows the number ${f.coins}. Finish any course of World ${w} with exactly ${f.coins} coins on the coin counter: ` +
+            `a lucky hut stands by the sign, and its chest holds the ${title(ITEM_NAMES[f.prize])}.`,
+        });
+      } else if (f.kind === 'bridge') {
+        const [a, b] = featRoadEnds(w, f.x, f.y);
+        out.push({
+          world: w, kind: 'bridge', name: 'DRAWBRIDGE', course: 'map',
+          hint: 'THE BRIDGE TURNS WITH EVERY COURSE.',
+          how: `On the road between ${cn(a)} and ${cn(b)}, a drawbridge goes up and down after every finished course of the world. ` +
+            'When it is up, finish a course (one already cleared will do) and it comes down again.',
+        });
+      } else if (f.kind === 'snare') {
+        const [a, b] = featRoadEnds(w, f.x, f.y);
+        out.push({
+          world: w, kind: 'snare', name: 'BRIAR SNARE', course: 'map',
+          hint: 'BRIARS GRAB AT KIP ON THE ROAD.',
+          how: `On the road between ${cn(a)} and ${cn(b)}, a tangle of briars grabs Kip as he walks over it and pulls him into a short course. Clear it and the snare is gone; lose a life and it waits.`,
+        });
+      }
+    });
+  }
+  return out;
+}
+if (typeof SECRETS !== 'undefined') SECRETS.push(...mapFeatSecrets());
+
 // ---- art ---------------------------------------------------------------------
 (function mapFeatArt() {
   const { e, E, R, q, l, L, p } = SH;
@@ -27755,7 +28006,7 @@ function mapEventLevel(kind, w, f) {
   wrap(Game, 'renderHut', function (orig, ctx) {
     orig.call(this, ctx);
     const h = this.hut, fl = VH - 40;
-    if (h.gift && h.opened >= 0) drawText(ctx, 'AND THE KEEPER GIVES YOU A ' + ITEM_NAMES[h.gift] + '!', VW / 2, 80, PAL.c, 1, 'center');
+    if (h.gift && h.opened >= 0) drawText(ctx, 'AND THE KEEPER GIVES YOU A ' + ITEM_NAMES[h.gift] + '!', VW / 2, 124, PAL.c, 1, 'center');
     if (!h.items || h.opened < 0) return;
     // the chests Kip left show what they held
     ctx.globalAlpha = 0.55;
