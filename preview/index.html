@@ -5970,6 +5970,18 @@ const SNES_AR = [4.1, 2.6, 1.5, 1.0, 0.64, 0.38, 0.26, 0.16, 0.096, 0.064, 0.04,
 const SNES_DR = [1.2, 0.74, 0.44, 0.29, 0.18, 0.11, 0.074, 0.037];
 const SNES_SR = [0, 38, 28, 24, 19, 14, 12, 9.4, 7.1, 5.9, 4.7, 3.5, 2.9, 2.4, 1.8, 1.5, 1.2, 0.88, 0.74, 0.59, 0.44, 0.37,
   0.29, 0.22, 0.18, 0.15, 0.11, 0.092, 0.074, 0.055, 0.037, 0.018];
+// The browser mix: bus gains (before the master's 0.55) and the music ducking
+// under effects. Effects must clearly cut through the music (tests/sim.js
+// "sound mix" measures the margin; the ROM's levels: snes/tools/sound.py MIX).
+const SOUND_MIX = {
+  music: 0.3,        // music bus (and the music's echo send)
+  fx: 1.7,           // effect bus
+  fxEcho: 0.45,      // effect send into the echo (the effects stay clear of the music's echo wash)
+  fxRev: 0.3,        // effect send into the reverb
+  duck: 0.5,         // the music under a starting effect: -6 dB...
+  hold: 0.15,        // ...for 150 ms...
+  release: 0.12,     // ...then back over 120 ms
+};
 // browser effect name -> SNES effect name (snes/tools/sound.py SFX) where they differ
 const SFX_TO_SNES = { power: 'powerup', check: 'lantern' };
 
@@ -6009,11 +6021,16 @@ const Sound = {
     this.master = c.createGain();
     this.master.gain.value = this.muted ? 0 : 0.55;
     this.master.connect(c.destination);
+    // the mix (SOUND_MIX): music under the effects; the music (with its echo and
+    // reverb) goes through the duck node, which dips while an effect starts
     this.mus = c.createGain();
-    this.mus.gain.value = 0.55;
-    this.mus.connect(this.master);
+    this.mus.gain.value = SOUND_MIX.music;
+    this.duck = c.createGain();
+    this.duck.gain.value = 1;
+    this.mus.connect(this.duck);
+    this.duck.connect(this.master);
     this.fx = c.createGain();
-    this.fx.gain.value = 0.7;
+    this.fx.gain.value = SOUND_MIX.fx;
     this.fx.connect(this.master);
     this.buildEffects();
     this.loadSnes();
@@ -6094,18 +6111,18 @@ const Sound = {
     revOut.connect(this.master);
     // sends: the music bus is mostly dry (voices add their own echo send), effects get both
     this.musEcho = c.createGain();
-    this.musEcho.gain.value = 1;
+    this.musEcho.gain.value = SOUND_MIX.music;     // the music's echo send: as loud as the music, ducked with it
     this.musEcho.connect(this.echoIn);
     const musRev = c.createGain();
     musRev.gain.value = 0.35;
-    this.mus.connect(musRev);
+    this.duck.connect(musRev);
     musRev.connect(this.revIn);
     const fxEcho = c.createGain();
-    fxEcho.gain.value = 0.9;
+    fxEcho.gain.value = SOUND_MIX.fxEcho;
     this.fx.connect(fxEcho);
     fxEcho.connect(this.echoIn);
     const fxRev = c.createGain();
-    fxRev.gain.value = 0.45;
+    fxRev.gain.value = SOUND_MIX.fxRev;
     this.fx.connect(fxRev);
     fxRev.connect(this.revIn);
   },
@@ -6504,6 +6521,19 @@ const Sound = {
     const sx = Math.max(0, Math.min(255, Math.floor(worldX - cam)));
     return (1 + Math.floor((sx * 19) / 256) - 10) / 10;
   },
+  // The music dips under a sound effect (SOUND_MIX: duck, hold, release): the
+  // dry music, its reverb and its echo send, then comes back.
+  duckMusic() {
+    if (!this.duck) return;
+    const t = this.ctx.currentTime, M = SOUND_MIX;
+    for (const [p, base] of [[this.duck.gain, 1], [this.musEcho.gain, M.music]]) {
+      p.cancelScheduledValues(t);
+      p.setValueAtTime(p.value, t);
+      p.linearRampToValueAtTime(base * M.duck, t + 0.01);
+      p.setValueAtTime(base * M.duck, t + M.hold);
+      p.linearRampToValueAtTime(base, t + M.hold + M.release);
+    }
+  },
   // An effect made by something at world x (a block, an enemy, an item).
   sfxAt(name, worldX) { this.sfx(name, this.panAt(worldX)); },
   // sfx(name[, pan]): without a pan, the effect sits where Sound.srcX is (set
@@ -6518,6 +6548,7 @@ const Sound = {
     }
     this.lastSfx = { name, pan };
     if (!this.ctx || this.muted) return;
+    this.duckMusic();
     this.fxDest = this.fx;
     if (pan) {
       this.fxDest = this.ctx.createStereoPanner();
@@ -24664,6 +24695,8 @@ const Game = {
     this.paused = false;
     this.freeze = 0;
     const cp = !this.remix && this.save.checkpoint[this.levelKey]; // (no lanterns in REMIX MODE)
+    // (a gate key taken before a miss stays with the lit lantern: the vault may lie behind it)
+    if (cp && cp.key) this.gateKey = true;
     // GALE START code: every course begins in the Gale Cape; so does a course
     // after the Tailwind Plume was worn on the map (its P meter stays full)
     const plume = !!this.save.plumeStart;
@@ -24909,7 +24942,15 @@ const Game = {
         while (lv.get(tx, top - 1) === T.LOCK) top--;
         while (lv.get(tx, bot + 1) === T.LOCK) bot++;
         if (!this.gateKey) {
-          if (!this.lockMsgT) { this.parts.push(new Popup(tx * TILE + 8, top * TILE - 6, 'LOCKED', PAL['p+'])); Sound.sfx('bump'); }
+          if (!this.lockMsgT) {
+            this.parts.push(new Popup(tx * TILE + 8, top * TILE - 6, 'LOCKED', PAL['p+']));
+            // (and where the key is)
+            const msg = 'THE GATE KEY IS IN THE VAULT', half = textWidth(msg) / 2 + 4;
+            const hint = new Popup(clamp(tx * TILE + 8, this.cam.x + half, this.cam.x + VW - half), top * TILE - 18, msg, PAL['p+']);
+            hint.life = 120;
+            this.parts.push(hint);
+            Sound.sfx('bump');
+          }
           this.lockMsgT = 90;
           return;
         }
@@ -25306,6 +25347,8 @@ const Game = {
       // the gate key: it opens the locked door before the boss room (checkLock)
       case 'skey':
         this.gateKey = true;
+        // (with a lantern already lit, a miss from here on keeps the key)
+        if (this.save.checkpoint[this.levelKey]) this.save.checkpoint[this.levelKey].key = true;
         Sound.sfx('chest');
         this.score(1000, it.cx, it.y);
         this.parts.push(new Popup(it.cx, it.y - 12, 'GOT THE GATE KEY!', PAL['p+']));
@@ -25325,7 +25368,10 @@ const Game = {
   },
   setCheckpoint(l) {
     if (this.level.areaName !== 'main') return;
+    const old = this.save.checkpoint[this.levelKey];
     this.save.checkpoint[this.levelKey] = { tx: Math.floor(l.x / TILE), ty: Math.floor((l.y + 16) / TILE) };
+    // (the gate key goes with the lantern: a miss does not lose it)
+    if (this.gateKey || (old && old.key)) this.save.checkpoint[this.levelKey].key = true;
   },
   coinPop(tx, ty) { this.add(new CoinPop(this, tx, ty)); this.addCoin(); },
   spawnItem(tx, ty, kind) { this.add(new Item(this, tx, ty, kind, true)); Sound.sfxAt('sprout', tx * TILE + 8); },
