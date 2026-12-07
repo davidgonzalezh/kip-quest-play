@@ -15597,7 +15597,7 @@ Object.assign(Player.prototype, {
     if (r.left || r.right) this.vx = 0;
     this.onGround = r.down;
     if (r.down) {
-      if (fall >= 3) { g.shake = Math.max(g.shake, 6); for (let i = 0; i < 4; i++) g.dust(this.x + rand(-2, this.w + 2), this.y + this.h); Sound.sfx('statueland'); }
+      if (fall >= 3) { g.shake = Math.max(g.shake, 6); for (let i = 0; i < 4; i++) g.dust(this.x + rand(-2, this.w + 2), this.y + this.h); Sound.sfx('statueland'); Sound.sfxAt('thud', this.cx); }
       this.vy = 0;
     }
     if (!this.onGround && this.vy >= 0) this.landOnPlatforms();
@@ -17893,7 +17893,7 @@ class CrushWall extends Ent {
     const g = this.game, lv = this.lv;
     if (this.warnT > 0) {
       if (this.warnT % 6 === 0) g.dust(this.face + rand(-4, 4), this.R.floor);
-      if (--this.warnT === 0) { this.goal = this.face0 - this.side * this.steps * TILE; g.shake = Math.max(g.shake, 6); }
+      if (--this.warnT === 0) { this.goal = this.face0 - this.side * this.steps * TILE; g.shake = Math.max(g.shake, 6); Sound.sfxAt('thud', this.face); }
     } else if (this.face !== this.goal) {
       this.face = approach(this.face, this.goal, 0.5);
       if (this.face === this.goal) {
@@ -22816,7 +22816,7 @@ class Bloomjaw extends BossKit {
         this.hy = approach(this.hy, R.floor - 12, 3);
         if (this.pause > 0) { this.pause--; break; }
         this.hx += this.dir * sp;
-        if (this.dir < 0 && this.hx <= left) { this.hx = left; this.dir = 1; this.passes--; this.pause = 10; g.shake = Math.max(g.shake, 4); }
+        if (this.dir < 0 && this.hx <= left) { this.hx = left; this.dir = 1; this.passes--; this.pause = 10; g.shake = Math.max(g.shake, 4); Sound.sfxAt('thud', this.hx); }
         else if (this.dir > 0 && this.hx >= right) { this.hx = right; this.dir = -1; this.passes--; this.pause = 10; }
         if (this.passes <= 0) this.wait(50, 80);
         break;
@@ -23048,6 +23048,7 @@ class ArenaHazards extends Ent {
     }
     if (this.kind === 'gusts') { const d = this.windDir; g.parts.push(new Streak(d > 0 ? g.cam.x - 10 : g.cam.x + VW + 10, g.cam.y + rand(20, VH - 20), d * rand(2, 3))); }
     if (this.kind === 'rubble' || this.kind === 'thornrain') g.shake = Math.max(g.shake, 2);
+    if ((this.kind === 'rubble' || this.kind === 'thornrain') && this.st % 32 === 0) Sound.sfx('rumble'); // the light shake keeps its rumble
   }
   strike(R) {
     const g = this.game;
@@ -23301,6 +23302,7 @@ class CollapseFront extends Ent {
     this.warn.push({ x: tx * TILE, y: ty * TILE, t: 0, n });
     this.tells.push(n);
     g.shake = Math.max(g.shake, 3);
+    Sound.sfxAt('rumble', tx * TILE + 16); // the ceiling cracks: a rumble with the shake
   }
   draw(ctx, cx, cy) {
     // the rubble wall at the left edge
