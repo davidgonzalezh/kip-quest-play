@@ -43,6 +43,10 @@
   <div class="tb" id="bI" data-btn="drop">ITEM</div>
 </div>
 <script>
+// player build: debug URL hash switches off (src/game.js debugStart, src/gfx.js)
+const KIP_DEV = false;
+</script>
+<script>
 // src/util.js
 'use strict';
 // ---------------------------------------------------------------------------
@@ -301,7 +305,8 @@ const Gfx = {
   load() {
     let m = null;
     try { m = localStorage.getItem('kipquest.gfx'); } catch (e) { /* storage blocked */ }
-    if (typeof location !== 'undefined' && location.hash) {
+    // #gfx= is a developer switch: player builds (tools/build.js, KIP_DEV = false) ignore it
+    if ((typeof KIP_DEV === 'undefined' || KIP_DEV) && typeof location !== 'undefined' && location.hash) {
       const h = /[#&]gfx=(smooth|16bit)/.exec(location.hash);
       if (h) m = h[1];
     }
@@ -8218,6 +8223,7 @@ class Level {
     this.riseY = this.rise ? this.rise.from * TILE : Infinity;
     this.lavaY = this.rise && this.rise.kind === 'lava' ? this.riseY : Infinity;
     if (this.rise && this.rise.kind === 'water') this.waterY = this.riseY;
+    this.riseT0 = 0; // (the frame the rise last started over: restartRise)
     this.doors = this.extra.filter((e) => e.type === 'door');
     this.loops = this.extra.filter((e) => e.type === 'loop');
     this.tracks = this.extra.filter((e) => e.type === 'track').map((e) => trackPath(e));
@@ -8254,9 +8260,13 @@ class Level {
       }
     }
     // Coins, decorations and spawn points drawn inside a water area stay wet.
+    // So do the blocks that are open now or may open later (hidden blocks,
+    // crates, ice, crumbling blocks, coin outlines, toggle blocks): no dry hole
+    // in the water gives a hidden block away or opens where a crate breaks
+    // (isWater counts a wet cell only while it is not solid).
     this.wet = new Uint8Array(this.w * this.h);
     for (let i = 0; i < this.tiles.length; i++) if (this.tiles[i] === T.WATER) this.wet[i] = 1;
-    const soaks = (x, y) => 'oq|='.includes(b.rows[y][x]) || ENTITY_CHARS.includes(b.rows[y][x]);
+    const soaks = (x, y) => 'oq|=Hh$(;BCUVS)IR-λμ'.includes(b.rows[y][x]) || ENTITY_CHARS.includes(b.rows[y][x]);
     for (let changed = true; changed;) {
       changed = false;
       for (let y = 0; y < this.h; y++) {
@@ -8294,10 +8304,20 @@ class Level {
     return { y: (row + 1) * TILE - slopeH(sid, px - tx * TILE), id: sid, tx, ty: row };
   }
 
+  // The rising lava or water starts over from the bottom, after its delay
+  // (Game.loadArea, each time Kip comes into the area: an area cached for the
+  // life keeps everything else, but Kip never arrives under risen lava)
+  restartRise() {
+    if (!this.rise) return;
+    this.riseT0 = this.t;
+    this.riseY = this.rise.from * TILE;
+    if (this.rise.kind === 'lava') this.lavaY = this.riseY; else this.waterY = this.riseY;
+  }
+
   isWater(px, py) {
     const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
     if (tx < 0 || tx >= this.w || ty < 0 || ty >= this.h) return false;
-    if (this.wet[ty * this.w + tx] === 1) return true;
+    if (this.wet[ty * this.w + tx] === 1 && !SOLID[this.tiles[ty * this.w + tx]]) return true;
     // tidal areas: everything open below the moving waterline is water
     return py >= this.waterY && !SOLID[this.tiles[ty * this.w + tx]];
   }
@@ -8559,7 +8579,7 @@ class Level {
       this.waterY = (low + (high - low) * k) * TILE;
     }
     // rising lava or water (AreaBuilder.rise): up at a steady pace after the delay
-    if (this.rise && this.t > this.rise.delay) {
+    if (this.rise && this.t - this.riseT0 > this.rise.delay) {
       this.riseY = Math.max(this.rise.to * TILE, this.riseY - this.rise.speed);
       if (this.rise.kind === 'lava') this.lavaY = this.riseY; else this.waterY = this.riseY;
     }
@@ -9491,7 +9511,13 @@ const ITEM_USE = {
 // ITEM_IDS are the numbers the SNES ROM uses for the same items (IT_* in
 // snes/src/globals.inc and the SRAM save). Suits are forms that are put back
 // into the satchel when Kip swaps to another one.
-const SATCHEL_MAX = 16;
+const SATCHEL_MAX = 36;
+const SATCHEL_COLS = 9;    // the map satchel grid: SATCHEL_COLS x (SATCHEL_MAX / SATCHEL_COLS) = 9 x 4
+// Map-only items: the Swallow Horn flies on the map, the Tailwind Plume is worn
+// on the map, the Gondola Bell rings by itself at the goal (the MAP_ITEMS of
+// src/mapfeat.js count too). In a course L/R skip them and the HUD pouch never
+// offers them (Game.courseUsable).
+const MAP_ONLY_ITEMS = ['horn', 'plume', 'bell'];
 const ITEM_NOTE_T = 120;   // frames the item note stays under the HUD pouch (2 s)
 const ITEM_IDS = { sun: 0, spark: 1, gale: 2, comet: 3, clover: 4, horn: 5, plume: 6, fins: 7, frostgem: 8, stone: 9, mallet: 10, burrow: 11 };
 // The suits (forms Kip wears; a hit takes any of them off: he drops to big).
@@ -9632,7 +9658,7 @@ const CODES = [
   { id: 'levelselect', name: 'LEVEL SELECT', seq: ['l', 'r', 'l', 'r', 'up', 'down', 'up', 'down', 'y', 'b'],
     what: 'The title screen gets a course list: pick any course of any world, secret courses included.' },
   { id: 'fullsatchel', name: 'FULL SATCHEL', seq: ['r', 'r', 'down', 'down', 'l', 'l', 'up', 'up', 'b'],
-    what: 'The satchel is filled with 16 items: every power-up, clovers, two Swallow Horns and a Tailwind Plume.' },
+    what: 'The satchel is filled with 36 items: every power-up and suit, clovers, Swallow Horns, Tailwind Plumes, the Gondola Bell and the map items. While the code is on, items never run out: wearing, using or dropping one leaves it in the satchel (only DROP in the map satchel throws one away).' },
   { id: 'lives99', name: '99 LIVES', seq: ['down', 'up', 'down', 'up', 'l', 'l', 'r', 'r', 'y'],
     what: 'Start with 99 lives.' },
   { id: 'allworlds', name: 'ALL WORLDS OPEN', seq: ['up', 'right', 'down', 'left', 'up', 'right', 'down', 'left', 'b'],
@@ -9648,9 +9674,13 @@ const CODES = [
     what: 'Opens the sound test: every song and every sound effect of the game. Until the game is switched off, SOUND TEST stays in the title menu (Select on the Super NES title screen).' },
 ];
 
-// What FULL SATCHEL puts in the satchel, slot by slot (item names as in ITEM_IDS).
+// What FULL SATCHEL puts in the satchel, slot by slot (item names as in ITEM_IDS,
+// then the Gondola Bell and the map items of src/mapfeat.js): SATCHEL_MAX = 36 in
+// the browser. The Super NES ROM keeps 16 and reads the first 16 (snes/tools/export.js).
 const FULL_SATCHEL = ['sun', 'spark', 'gale', 'comet', 'clover', 'horn', 'sun', 'spark',
-  'gale', 'comet', 'clover', 'horn', 'sun', 'spark', 'gale', 'plume'];
+  'gale', 'comet', 'clover', 'horn', 'sun', 'spark', 'gale', 'plume',
+  'fins', 'frostgem', 'stone', 'mallet', 'burrow', 'bell', 'cracker', 'flute', 'mist', 'mooring',
+  'clover', 'horn', 'plume', 'comet', 'fins', 'frostgem', 'stone', 'mallet', 'burrow', 'sun'];
 
 </script>
 <script>
@@ -9982,6 +10012,80 @@ const CHUNKS = {
     b.put(x + 12, gy - 8, 'oooo');
     C.foe(x + 16);
     return 18;
+  },
+  // THE SPIRE (worlds 5-9): a log down into a tall tower; lava rises from its
+  // floor while Kip climbs the ledges to the log at the top, which brings him
+  // back up out of the second log here
+  spire(C, x) {
+    const gy = C.gy, t = { in: C.tag(), arr: C.tag(), out: C.tag(), back: C.tag() };
+    C.gnd(x, x + 15);
+    C.b.tube(x + 3, gy - 2, t.in);
+    C.b.tube(x + 11, gy - 3, t.back);
+    C.warps[t.in] = ['spire', t.arr];
+    C.warps[t.out] = ['main', t.back];
+    const H = 52, sb = new AreaBuilder(20, H);
+    C.inArea('spire', sb, () => spireRoom(C, sb, t));
+    C.addArea('spire', sb, { theme: C.R.theme || 'fortress' });
+    return 16;
+  },
+  // WHISPER HALL (one course a world): a door into a haunted hall where the
+  // corridor loops back on itself; two of its doors are false, and the way out
+  // is a hidden door a reveal switch brings out. The hall's last door comes out
+  // of the second door here.
+  whisperHall(C, x) {
+    // (a tidal course: the doors stand on a deck over the high tide)
+    const tide = !!C.R.tide, gy = tide ? C.gy - 2 : C.gy;
+    C.gnd(x, x + 15);
+    if (tide) C.gnd(x + 2, x + 13, gy);
+    C.b.door(x + 4, gy - 1, 'wh', 'hall:in');
+    // (the way out: entered from here it leads into the hall too, never straight
+    // into the coin room, which opens only through the hidden door)
+    C.b.door(x + 11, gy - 1, 'wo', 'hall:in');
+    C.b.put(x + 7, gy - 4, 'ooo');
+    const hb = new AreaBuilder(64, 14);
+    C.inArea('hall', hb, () => whisperRoom(C, hb));
+    C.addArea('hall', hb, { theme: 'castle:maze' });
+    return 16;
+  },
+  // THE PALE BLOCK (worlds 1 and 8): a sealed room of coins over the way;
+  // crouching on the pale floor tile before it takes Kip behind the scenery
+  // into it, and a second one inside takes him out past it
+  paleSecret(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 22);
+    b.paleBlock(x + 3, gy, x + 11);
+    b.rect(x + 7, gy - 2, x + 8, gy - 1, 'X');
+    b.rect(x + 9, gy - 4, x + 16, gy - 4, 'X');
+    b.rect(x + 9, gy - 3, x + 9, gy - 1, 'X');
+    b.rect(x + 16, gy - 3, x + 16, gy - 1, 'X');
+    b.put(x + 11, gy - 2, 'oooo');
+    b.put(x + 11, gy - 1, 'ooo');
+    b.paleBlock(x + 15, gy, x + 19);
+    C.foe(x + 20);
+    return 23;
+  },
+  // THE DIG ROOM (worlds 2 and 3, soft ground): a Burrow Seed block, then a
+  // walled room of coins on the floor. With the seed Kip tunnels under its wall
+  // (Down + run on the soft ground) and pops up inside; without it, an
+  // invisible block is the step up to its roof and a hole in the roof is the
+  // way in. A step inside under the hole is the way out; the way on climbs
+  // over the room.
+  digRoom(C, x) {
+    const gy = C.gy, b = C.b;
+    C.gnd(x, x + 22);
+    b.set(x + 2, gy - 4, 'υ');
+    b.set(x + 6, gy - 4, 'H');
+    b.set(x + 6, gy - 6, 'o');
+    b.rect(x + 8, gy - 2, x + 9, gy - 1, 'X');
+    b.rect(x + 10, gy - 5, x + 18, gy - 5, 'X');
+    b.rect(x + 10, gy - 4, x + 10, gy - 1, 'X');
+    b.rect(x + 18, gy - 4, x + 18, gy - 1, 'X');
+    b.set(x + 16, gy - 5, '.');
+    b.set(x + 16, gy - 2, 'X');
+    b.put(x + 11, gy - 1, 'oooo');
+    b.put(x + 11, gy - 3, 'oooo');
+    C.foe(x + 21);
+    return 23;
   },
   // a lava raft on a short lava pool; coins over the pool
   lavaRaft(C, x) {
@@ -10396,10 +10500,13 @@ Object.assign(CHUNKS, {
     // (under a ceiling the posts stay low and the gaps short: a big Kip's jump
     // from a post top bumps his head on the ceiling and falls short)
     const top = C.R.ceiling ? 3 : 4;
+    // (on a slippery theme Kip slides on landing and gets little run-up on a
+    // post: posts at least two wide, at most two tiles apart)
+    const th = THEMES[C.areaName === 'cellar' ? C.kit.under : C.R.theme], icy = !!(th && th.slippery);
     for (let i = 0; i < k; i++) {
-      const nh = clamp(h + C.ri(-2, 2), 1, top), wd = C.d > 0.5 ? 1 : C.ri(1, 2);
+      const nh = clamp(h + C.ri(-2, 2), 1, top), wd0 = C.d > 0.5 ? 1 : C.ri(1, 2), wd = icy ? Math.max(2, wd0) : wd0;
       // (a post one tile wide is a narrow landing: at most three tiles to it)
-      const gp = Math.min(C.ri(2, Math.max(2, Math.min(C.maxGap() - 1, top - Math.max(0, nh - h)))), wd === 1 ? 3 : 4);
+      const gp = Math.min(C.ri(2, Math.max(2, Math.min(C.maxGap() - 1, top - Math.max(0, nh - h)))), icy ? 2 : wd === 1 ? 3 : 4);
       C.pitFloor(cx, cx + gp - 1);
       cx += gp;
       C.b.rect(cx, C.gy - nh, cx + wd - 1, C.h - 1, 'X');
@@ -10473,7 +10580,8 @@ Object.assign(CHUNKS, {
   // a small island between two pits with a foe guarding it
   island(C, x) {
     // (no run-up on the island: the gap after it is four tiles at most)
-    const g1 = C.ri(2, C.maxGap() - 1), g2 = C.ri(2, Math.min(4, C.maxGap() - 1)), w = C.d > 0.5 ? 2 : 3, top = C.gy - C.ri(0, 2);
+    // (a course with a locked door: four at most both ways, Kip may come back from the lantern for the gate key)
+    const g1 = C.ri(2, C.R.lock ? Math.min(4, C.maxGap() - 1) : C.maxGap() - 1), g2 = C.ri(2, Math.min(4, C.maxGap() - 1)), w = C.d > 0.5 ? 2 : 3, top = C.gy - C.ri(0, 2);
     C.gnd(x, x + 2);
     C.pitFloor(x + 3, x + 2 + g1);
     C.gnd(x + 3 + g1, x + 2 + g1 + w, top);
@@ -10904,6 +11012,57 @@ function gemRoom(C, b, tag) {
 // The cellar: in from a log, a stretch of the course's own pieces under a
 // ceiling, out by a log further on. With gems.b = 'cellar' it holds the gem in
 // an alcove over an invisible block.
+// The spire's tower: twenty tiles wide, ledges three rows apart from side to
+// side, coins over every other ledge, the exit log on the top floor; the lava
+// waits three seconds, then rises (faster in the later worlds) to just under
+// the top floor
+function spireRoom(C, b, t) {
+  const H = b.h, W = b.w;
+  b.rect(0, 0, W - 1, 1, '#');
+  b.rect(0, 0, 0, H - 1, 'X'); b.rect(W - 1, 0, W - 1, H - 1, 'X');
+  b.ground(1, W - 2, H - 2);
+  b.tube(3, H - 4, t.arr);
+  let y = H - 2, k = 0;
+  for (k = 1; H - 2 - 3 * k >= 8; k++) {
+    y = H - 2 - 3 * k;
+    const x0 = k % 2 ? 9 : 3;
+    b.rect(x0, y, x0 + 6, y, 'X');
+    if (k % 2 === 0) b.put(x0 + 2, y - 2, 'ooo');
+  }
+  // the top floor: a ledge on the other side from the last one
+  const top = y - 3, left = (k - 1) % 2 === 1;
+  const t0 = left ? 1 : 10, t1 = left ? 9 : W - 2;
+  b.rect(t0, top, t1, top, 'X');
+  b.put(t0 + 1, top - 2, 'ooo');
+  b.tube(t1 - 2, top - 2, t.out, top - 1);
+  b.rise('lava', { to: top + 2, delay: 180, speed: 0.26 + (C.world - 5) * 0.03 });
+}
+// The Whisper Hall: in by door 'in' (back out to the course), a corridor that
+// loops from column 52 back to 12, false doors at 20 and 40, a reveal switch
+// at 26, and the hidden door at 33 out to the coin room past the loop, whose
+// door 'exit' leads back to the course
+function whisperRoom(C, b) {
+  const W = b.w, gy = 12;
+  b.rect(0, 0, W - 1, 1, '#');
+  b.rect(0, 0, 0, b.h - 1, 'X'); b.rect(W - 1, 0, W - 1, b.h - 1, 'X');
+  b.ground(1, W - 2, gy);
+  b.door(3, gy - 1, 'in', 'main:wh');
+  b.loopSection(12, 52);
+  b.door(20, gy - 1, 'f1', null, { fake: true });
+  b.door(40, gy - 1, 'f2', null, { fake: true });
+  b.put(26, gy - 1, 'P');
+  b.switchKind(26, gy - 1, 'reveal');
+  // its haunts: a shade lying in the floor and a ring of little ghosts in the air
+  b.foe(30, gy - 1, 'lurkshade');
+  b.foe(47, gy - 6, 'shadering', { n: 6, r: 2 });
+  b.door(33, gy - 1, 'hid', 'room', { reveal: true });
+  b.put(15, gy - 4, 'ooo'); b.put(44, gy - 4, 'ooo');
+  // past the loop: the coin room
+  b.rect(54, 2, 54, gy - 4, 'X');
+  b.door(56, gy - 1, 'room', 'hid');
+  b.put(57, gy - 3, 'ooooo'); b.put(57, gy - 6, 'ooooo');
+  b.door(61, gy - 1, 'exit', 'main:wo');
+}
 function cellarRoom(C, b) {
   const t = C.cellar;
   b.ground(0, 7);
@@ -11766,7 +11925,10 @@ Object.assign(SIGS, {
       C.pitFloor(x + 7, x + 10);
       I(x + 11, x + 14, gy - 2);
       C.pitFloor(x + 15, x + 17);
-      I(x + 18, x + 23);
+      // (the crust ends in plain ground: melted, it must not cut the run-up
+      // a jump in the next piece needs, 10-1)
+      I(x + 18, x + 20);
+      C.gnd(x + 21, x + 23);
       C.flyer(x + 12, gy - 7);
       return 24;
     }
@@ -11776,7 +11938,8 @@ Object.assign(SIGS, {
       I(x + 4, x + 7, gy - 2);
       I(x + 8, x + 12);
       C.pitFloor(x + 13, x + 16);
-      I(x + 17, x + 22);
+      I(x + 17, x + 19);
+      C.gnd(x + 20, x + 22); // (plain ground at the end, as in phase 1)
       C.b.rect(x + 18, gy - 5, x + 21, gy - 5, 'X');
       C.foe(x + 19, 't', gy - 6);
       C.foe(x + 10, 'n');
@@ -12666,6 +12829,26 @@ function designedTime(C, R, w) {
   return Math.min(Math.ceil(((w + subW) / 2.5 * k + extra) / 10) * 10, Math.floor(((w + subW) / 2.5 + extra) / 10) * 10);
 }
 
+// A tidal course: a pit whose walls both stand too high to climb onto from the
+// high tide (more than three rows over it) gets a one-way step against its
+// lower wall, two rows over the high tide: a swimmer caught in the pit climbs
+// out before the tide drops and the pit is a fall again
+function tideSteps(b, w, tide) {
+  const solid = (x, y) => !!SOLID[CHAR_TILE[b.rows[y][x]]];
+  const open = (x) => !solid(x, b.h - 1);
+  const top = (x) => { let y = 0; while (y < b.h && !solid(x, y)) y++; return y; };
+  for (let x = 1; x < w - 1; x++) {
+    if (!open(x) || open(x - 1)) continue;
+    let x1 = x;
+    while (x1 + 1 < w - 1 && open(x1 + 1)) x1++;
+    const tl = top(x - 1), tr = top(x1 + 1), reach = tide.high - 3;
+    if (x1 + 1 < w - 1 && tl < reach && tr < reach) {
+      const sx = tl >= tr ? x : x1, sy = tide.high - 2;
+      if (b.rows[sy][sx] === '.') b.put(sx, sy, '=');
+    }
+    x = x1;
+  }
+}
 function compileCourse(key, R) {
   const C = new CourseBuilder(key, R);
   const castle = !!R.castle, fort = !!R.fort, swim = R.kind === 'swim';
@@ -12678,6 +12861,7 @@ function compileCourse(key, R) {
     if (R.sig) placeRoster(C, R, w);
     if (R.sig) placeSuits(C, R, w);
   }
+  if (R.tide && !swim) tideSteps(C.b, w, R.tide);
   // copy into a builder of the exact width
   const rows = C.b.rows.map((r) => r.slice(0, w));
   // (a guide track has no x of its own: its points are checked instead)
@@ -13041,6 +13225,14 @@ function designRecipe(w, key, name, sig, theme, extra) {
   if (plain && [6, 7, 9].includes(w) && n === 6) mech.push('scalesLedge');
   if (plain && [6, 7, 9].includes(w) && n === 8) mech.push('seesawLedge');
   if (plain && castle && w >= 6 && w <= 9) mech.push('lavaRaft');
+  // THE SPIRE: the second fortress of worlds 5-9
+  if (plain && tail === 'K' && w >= 5 && w <= 9) mech.push('spire');
+  // THE DIG ROOM: 2-5 and 3-5 (soft ground)
+  if (plain && (w === 2 || w === 3) && n === 5 && /^(meadow|desert|giant|cliff|wastes)/.test(theme)) mech.push('digRoom');
+  // THE PALE BLOCK secret: 1-8 and 8-2
+  if (plain && ((w === 1 && n === 8) || (w === 8 && n === 2))) mech.push('paleSecret');
+  // WHISPER HALL: course 7 of worlds 1-9
+  if (plain && n === (w === 5 ? 1 : 7) && w <= 9) mech.push('whisperHall');
   if (mech.length) R.teach = (R.teach || []).concat(mech.map((m, k) => [k % 2 ? 0.62 : 0.3, m]));
   return Object.assign(R, extra || {});
 }
@@ -13144,6 +13336,7 @@ function courseCoins(key) {
 //         'quake' | 'hidden-power' | 'warp' | 'treasure-room' | 'gate-exit' |
 //         'unlock' |
 //         'coin-heaven' | 'minigame' | 'sound-test' (the hidden sound test: its code)
+//         | 'mist-cloud' (a Mist Puff hidden in a course: src/mapfeat.js MIST_CLOUDS)
 //   extra: true = a map extra (the minigames): not needed for 100%
 //   course: the course key (or hut / map key) where the secret is
 //   hint: a short in-game style hint; how: exactly what to do
@@ -13555,21 +13748,23 @@ const HUT_RUMORS = [
 //   exit (secret exit or locked door), power (hidden power-up), quake (Quake
 //   Block), vault (treasure room), heaven (coin heaven), horn (Swallow Horn),
 //   bell (Gondola Bell), omen (the Gold Gondola called at its goal), hut (all
-//   gems: the hidden hut appears). Per world: its courses, plus its hidden huts
+//   gems: the hidden hut appears), mist (the Mist Puff of the world, src/mapfeat.js
+//   MIST_CLOUDS: kept in save.found at once). Per world: its courses, plus its hidden huts
 //   and Wayfarers' Rest visits. Badges: 0 not cleared, 1 bronze (cleared),
 //   2 silver (and every star gem), 3 gold (everything).
 // ---------------------------------------------------------------------------
 const TRACK_LABELS = {
   clear: 'COURSE CLEAR', gem: 'STAR GEM', exit: 'SECRET EXIT', power: 'HIDDEN POWER-UP', quake: 'QUAKE BLOCK',
   vault: 'TREASURE ROOM', heaven: 'COIN HEAVEN', horn: 'SWALLOW HORN', bell: 'GONDOLA BELL', omen: 'GOLD GONDOLA CALLED', hut: 'HIDDEN HUT FOUND',
+  mist: 'MIST PUFF',
 };
 // one letter per kind for the map footer (a lit letter: found, a dark '?': not yet)
-const TRACK_ICONS = { clear: 'C', gem: '*', exit: 'X', power: 'P', quake: 'Q', vault: 'T', heaven: 'H', horn: 'S', bell: 'B', omen: 'G', hut: 'J' };
+const TRACK_ICONS = { clear: 'C', gem: '*', exit: 'X', power: 'P', quake: 'Q', vault: 'T', heaven: 'H', horn: 'S', bell: 'B', omen: 'G', hut: 'J', mist: 'M' };
 let TRACK_INDEX = null;
 function trackIndex() {
   if (TRACK_INDEX) return TRACK_INDEX;
   const idx = {}, add = (k, id) => { if (LEVELS[k] && !(idx[k] || (idx[k] = [])).includes(id)) idx[k].push(id); };
-  const KIND_ID = { 'secret-exit': 'exit', 'gate-exit': 'exit', 'hidden-power': 'power', quake: 'quake', 'treasure-room': 'vault', 'coin-heaven': 'heaven', horn: 'horn' };
+  const KIND_ID = { 'secret-exit': 'exit', 'gate-exit': 'exit', 'hidden-power': 'power', quake: 'quake', 'treasure-room': 'vault', 'coin-heaven': 'heaven', horn: 'horn', 'mist-cloud': 'mist' };
   for (const e of SECRETS) if (!e.extra && KIND_ID[e.kind]) add(e.course, KIND_ID[e.kind]);
   for (const W of WORLDS) {
     const S = W.secrets || {};
@@ -15571,10 +15766,24 @@ class Platform extends Ent {
     else if (this.kind === 'fall' && this.fallT > 0) {
       this.fallT++;
       if (this.fallT > 22) { this.vy = Math.min(this.vy + 0.12, 4); this.y += this.vy; }
-      if (this.y > this.lv.h * TILE + 32) this.dead = true;
+      if (this.y > this.lv.h * TILE + 32) { this.dead = true; this.regrow(420); }
     }
     this.dx = this.x - px;
     this.dy = this.y - py;
+  }
+  // A fallen platform comes back at its place after a while (like a crumbling
+  // block grows back): a player who hopped back to the ledge is never stranded
+  // with no way on. (Not while Kip is in its way; not after the area was left:
+  // loadArea builds the platforms again.)
+  regrow(t, lv = this.game.level) {
+    const g = this.game;
+    g.later.push({ t, fn: () => {
+      if (g.level !== lv || g.platforms.some((q) => q instanceof Platform && q.ox === this.ox && q.oy === this.oy && !q.dead)) return;
+      const p = g.player;
+      if (g.state !== 'play' || (p && overlap({ x: this.ox, y: this.oy - 8, w: this.w, h: this.h + 16 }, p))) { this.regrow(30, lv); return; }
+      g.platforms.push(new Platform(g, this.ox, this.oy, this.kind, this.range / TILE, this.phase));
+      g.puff(this.ox + this.w / 2, this.oy + 4);
+    } });
   }
   stood() { if (this.kind === 'fall' && this.fallT === 0) this.fallT = 1; }
   draw(ctx, cx, cy) {
@@ -16167,9 +16376,18 @@ class Bubble {
 }
 
 class Popup {
-  constructor(x, y, text, color = '#fffaf0') { this.x = x; this.y = y; this.text = text; this.life = 50; this.color = color; }
+  // panel: a small dark panel behind the text (the lavender gate-key and door
+  // popups, which are hard to read over castle stone)
+  constructor(x, y, text, color = '#fffaf0', panel = false) { this.x = x; this.y = y; this.text = text; this.life = 50; this.color = color; this.panel = panel; }
   update() { this.y -= 0.6; this.life--; }
-  draw(ctx, cx, cy) { drawText(ctx, this.text, this.x - cx, this.y - cy, this.color, 1, 'center'); }
+  draw(ctx, cx, cy) {
+    if (this.panel) {
+      const w = textWidth(this.text) + 6, x = Math.round(this.x - cx - w / 2), y = Math.round(this.y - cy) - 2;
+      ctx.fillStyle = 'rgba(27,20,41,0.85)';
+      ctx.fillRect(x, y, w, 11);
+    }
+    drawText(ctx, this.text, this.x - cx, this.y - cy, this.color, 1, 'center');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -20971,7 +21189,8 @@ class GiantScowlet extends Scowlet {
   update() {
     const air = !this.onGround;
     super.update();
-    if (air && this.onGround) groundTremor(this.game, this.cx, this.y + this.h, { range: 72, shake: 6, stun: 30, sound: false });
+    // (the screen shakes: a thud where it lands, without the long rumble of a boss tremor)
+    if (air && this.onGround) { groundTremor(this.game, this.cx, this.y + this.h, { range: 72, shake: 6, stun: 30, sound: false }); Sound.sfxAt('thud', this.cx); }
   }
   sprite() { return art('gscowlet', this.onGround ? 0 : 1, 32, 32); }
 }
@@ -23850,7 +24069,8 @@ const Store = {
       for (const c of SHRINE_COLORS) if (sh[c]) r.shrines[c] = true;
       // satchel: known items only (map items too, src/mapfeat.js), at most SATCHEL_MAX; pending =
       // items that float down at the start of the next course because the satchel was full
-      const known = (k) => ITEM_IDS[k] !== undefined || (typeof MAP_ITEMS !== 'undefined' && !!MAP_ITEMS[k]);
+      // (the Gondola Bell is a map-only item without an ITEM_IDS number: known too)
+      const known = (k) => ITEM_IDS[k] !== undefined || k === 'bell' || (typeof MAP_ITEMS !== 'undefined' && !!MAP_ITEMS[k]);
       r.items = (Array.isArray(r.items) ? r.items : []).filter(known).slice(0, SATCHEL_MAX);
       r.pending = (Array.isArray(r.pending) ? r.pending : []).filter((k) => ITEM_IDS[k] !== undefined).slice(0, 8);
       r.ready = clamp(r.ready | 0, 0, Math.max(0, r.items.length - 1));
@@ -24597,12 +24817,12 @@ const Game = {
     if (it === 'horn') {
       const gates = restGates(s.world);
       if (!gates.length) return 'NO SWALLOWS FLY HERE!';
-      this.takeItem(i);
+      this.useUpItem(i);
       Store.save(s);
       this.blowHorn(gates);
       return '';
     }
-    this.takeItem(i);
+    this.useUpItem(i);
     if (it === 'sun') s.form = 'big';
     else if (SUIT_ITEMS.includes(it)) {
       const old = s.form;
@@ -24664,6 +24884,12 @@ const Game = {
   keepItem(kind, x, y) {
     const s = this.save;
     let where = 'satchel';
+    // FULL SATCHEL: items never run out, so a kind the satchel already holds is
+    // not stored twice (a suit taken off, a dropped copy that comes back)
+    if (this.endlessSatchel() && s.items.includes(kind)) {
+      if (x !== undefined) this.parts.push(new Popup(x, y - 12, 'INTO SATCHEL', PAL.c));
+      return where;
+    }
     if (!this.stash(kind)) {
       where = s.pending.length < 8 ? 'pending' : 'lost';
       if (where === 'pending') s.pending.push(kind);
@@ -24671,17 +24897,40 @@ const Game = {
     if (x !== undefined) this.parts.push(new Popup(x, y - 12, where === 'satchel' ? 'INTO SATCHEL' : 'SATCHEL FULL', PAL.c));
     return where;
   },
+  // Kip is in a course (playing or at the goal; the pause is this.paused inside 'play').
+  inCourse() {
+    return !!this.level && (this.state === 'play' || this.state === 'clear');
+  },
+  // An item the course can use: not a map-only item (MAP_ONLY_ITEMS) nor a map item (MAP_ITEMS).
+  courseUsable(kind) {
+    return !MAP_ONLY_ITEMS.includes(kind) && !(typeof MAP_ITEMS !== 'undefined' && MAP_ITEMS[kind]);
+  },
+  // The ready slot. In a course a map-only ready item gives way to the first
+  // usable one (save.ready is kept), or -1 when the satchel holds none.
   readyIndex() {
-    const n = this.save.items.length;
-    return n ? clamp(this.save.ready | 0, 0, n - 1) : -1;
+    const s = this.save, n = s.items.length;
+    if (!n) return -1;
+    const i = clamp(s.ready | 0, 0, n - 1);
+    if (!this.inCourse() || this.courseUsable(s.items[i])) return i;
+    return s.items.findIndex((k) => this.courseUsable(k));
   },
   readyItem() {
     const i = this.readyIndex();
     return i < 0 ? null : this.save.items[i];
   },
+  // L / R: the next or previous ready item; in a course only usable items take turns.
   cycleReady(d) {
     const s = this.save, n = s.items.length;
     if (n < 2) return;
+    if (this.inCourse()) {
+      const i = this.readyIndex();
+      if (i < 0 || s.items.filter((k) => this.courseUsable(k)).length < 2) return;
+      let j = i;
+      do j = (j + d + n) % n; while (!this.courseUsable(s.items[j]));
+      s.ready = j;
+      Sound.sfx('select');
+      return;
+    }
     s.ready = (this.readyIndex() + d + n) % n;
     Sound.sfx('select');
   },
@@ -24693,12 +24942,21 @@ const Game = {
     s.ready = clamp(s.ready | 0, 0, Math.max(0, s.items.length - 1));
     return kind;
   },
+  // FULL SATCHEL (secret code, src/codes.js) is on this session: items never run out.
+  endlessSatchel() { return !!(this.codes && this.codes.fullsatchel); },
+  // Use up satchel slot i (WEAR on the map, Swallow Horn, Tailwind Plume, map
+  // items, a drop in a course, the Gondola Bell at its goal) and return its kind.
+  // With FULL SATCHEL on the satchel keeps it; only DROP in the map satchel
+  // (asked twice, takeItem) throws an item away.
+  useUpItem(i) {
+    return this.endlessSatchel() ? this.save.items[i] : this.takeItem(i);
+  },
   // Let slot i (default: the ready item) float down from the top of the screen.
   dropItem(i = this.readyIndex()) {
     const p = this.player;
     if (i < 0 || i >= this.save.items.length || this.state !== 'play' || !p || p.dead || p.warp) return false;
     if (this.ents.some((e) => e instanceof SatchelDrop && !e.dead)) return false; // one at a time
-    this.spawnDrop(this.takeItem(i));
+    this.spawnDrop(this.useUpItem(i));
     Sound.sfx('sprout');
     return true;
   },
@@ -24762,14 +25020,16 @@ const Game = {
     const s = this.save;
     return !(s.secrets || {})['G' + this.worldOf(this.levelKey)] && !s.items.includes('bell') && !s.pending.includes('bell');
   },
-  // Cursor over the 8x2 satchel grid (the map satchel).
+  // Cursor over the SATCHEL_COLS x (SATCHEL_MAX / SATCHEL_COLS) satchel grid (the
+  // map satchel): left/right wrap in the row, up/down wrap through the rows.
   satchelNav(sel) {
-    let r = Math.floor(sel / 8), c = sel % 8;
-    if (Input.pressed('left') || Input.pressed('right')) c = (c + (Input.pressed('left') ? 7 : 1)) % 8;
-    else if (Input.pressed('up') || Input.pressed('down')) r = 1 - r;
+    const cols = SATCHEL_COLS, rows = Math.ceil(SATCHEL_MAX / SATCHEL_COLS);
+    let r = Math.floor(sel / cols), c = sel % cols;
+    if (Input.pressed('left') || Input.pressed('right')) c = (c + (Input.pressed('left') ? cols - 1 : 1)) % cols;
+    else if (Input.pressed('up') || Input.pressed('down')) r = (r + (Input.pressed('up') ? rows - 1 : 1)) % rows;
     else return sel;
     Sound.sfx('select');
-    return r * 8 + c;
+    return r * cols + c;
   },
 
   // ---- treasure hut ------------------------------------------------------------
@@ -24829,7 +25089,10 @@ const Game = {
     this.lockMsgT = 0;
     this.paused = false;
     this.freeze = 0;
-    const cp = !this.remix && this.save.checkpoint[this.levelKey]; // (no lanterns in REMIX MODE)
+    // (no lanterns in REMIX MODE; the final chase still starts again after a miss: its
+    // checkpoint has an area, src/foes.js startEscape)
+    const cp0 = this.save.checkpoint[this.levelKey];
+    const cp = cp0 && (!this.remix || cp0.area) ? cp0 : null;
     // (a gate key taken before a miss stays with the lit lantern: the vault may lie behind it)
     if (cp && cp.key) this.gateKey = true;
     // GALE START code: every course begins in the Gale Cape; so does a course
@@ -24853,6 +25116,7 @@ const Game = {
     const lv = this.areaCache[name] || (this.areaCache[name] = this.remix ? remixLevel(new Level(this, this.levelKey, name)) : new Level(this, this.levelKey, name));
     if (name === 'vault' || name === 'heaven' || name === 'nook') this.noteFind(name); // a treasure room, a coin heaven, a nook
     lv.bumps = [];
+    lv.restartRise(); // (in again by the arrival log: the lava starts over from the bottom)
     this.level = lv;
     this.ents = [];
     this.platforms = [];
@@ -24907,6 +25171,7 @@ const Game = {
     for (const e of lv.extra) if (e.type === 'foe' && FOE_KINDS[e.kind]) this.add(FOE_KINDS[e.kind](this, e.x * TILE, e.y * TILE, e));
     if (place.type === 'start' && start) { p.x = start.tx * TILE + 2; p.y = (start.ty + 1) * TILE - p.h; }
     else if (place.type === 'checkpoint') { p.x = place.tx * TILE + 2; p.y = (place.ty + 1) * TILE - p.h; }
+    if (place.type === 'checkpoint') this.respawnGrace(p);
     else if (place.type === 'tube') {
       const tp = lv.tagPos[place.tag];
       p.x = tp.tx * TILE + 16 - p.w / 2;
@@ -25000,6 +25265,7 @@ const Game = {
         if (e.x < cam.x + VW + 32 && e.x + e.w > cam.x - 32) e.active = true;
         else continue;
       }
+      if (e.graceT > 0) { e.graceT--; continue; } // (waits after a lantern respawn: respawnGrace)
       Sound.srcX = e.cx; // its sounds pan by where it is on the screen
       e.update();
     }
@@ -25009,6 +25275,18 @@ const Game = {
     this.platforms = this.platforms.filter((e) => !e.dead);
     this.updateParts();
     if (!p.dead) this.updateCamera(false);
+  },
+  // A lantern respawn is fair (classic rule): no foe within five tiles of Kip,
+  // and the foes a little further off wait two seconds before they move, so
+  // none reaches him before he can act. (The foes come back from their spawns
+  // when the area is entered again; bosses are left alone.)
+  respawnGrace(p) {
+    for (const e of this.ents) {
+      if (!(e instanceof Enemy) || e instanceof Boss || e.dead) continue;
+      const d = Math.abs(e.cx - p.cx) / TILE;
+      if (d < 5) e.dead = true;
+      else if (d < 14) e.graceT = 120;
+    }
   },
   updateParts() {
     for (const q of this.parts) q.update();
@@ -25078,7 +25356,7 @@ const Game = {
         while (lv.get(tx, bot + 1) === T.LOCK) bot++;
         if (!this.gateKey) {
           if (!this.lockMsgT) {
-            this.parts.push(new Popup(tx * TILE + 8, top * TILE - 6, 'LOCKED', PAL['p+']));
+            this.parts.push(new Popup(tx * TILE + 8, top * TILE - 6, 'LOCKED', PAL['p+'], true));
             // (and where the key is: a banner at the top of the screen, renderHUD)
             // (at the top of the screen, or at the bottom when the rising popup would cross it)
             const popY = top * TILE - 6 - this.cam.y;
@@ -25094,7 +25372,7 @@ const Game = {
         }
         this.gateKey = false;
         Sound.sfx('switch');
-        this.parts.push(new Popup(tx * TILE + 8, top * TILE - 6, 'THE DOOR OPENS!', PAL['p+']));
+        this.parts.push(new Popup(tx * TILE + 8, top * TILE - 6, 'THE DOOR OPENS!', PAL['p+'], true));
         return;
       }
     }
@@ -25330,7 +25608,7 @@ const Game = {
     const w = this.worldOf(key);
     if (this.clearInfo.bell) {
       const bi = s.items.indexOf('bell');
-      if (bi >= 0) this.takeItem(bi);
+      if (bi >= 0) this.useUpItem(bi);
       s.secrets['G' + w] = true;
     }
     const g = (s.gems[key] || [0, 0, 0]).slice();
@@ -25486,7 +25764,7 @@ const Game = {
         if (this.save.checkpoint[this.levelKey]) this.save.checkpoint[this.levelKey].key = true;
         Sound.sfx('chest');
         this.score(1000, it.cx, it.y);
-        this.parts.push(new Popup(it.cx, it.y - 12, 'GOT THE GATE KEY!', PAL['p+']));
+        this.parts.push(new Popup(it.cx, it.y - 12, 'GOT THE GATE KEY!', PAL['p+'], true));
         break;
       case 'key':
       case 'crown':
@@ -25673,6 +25951,9 @@ const Game = {
     return s;
   },
   debugStart() {
+    // the debug URL hash switches below work only in developer runs (index.html, tests,
+    // tools): the player builds (tools/build.js) define KIP_DEV = false and ignore the hash
+    if (typeof KIP_DEV !== 'undefined' && !KIP_DEV) return;
     if (typeof location === 'undefined' || !location.hash) return;
     const h = new URLSearchParams(location.hash.slice(1));
     // #gallery=hero|swim|foes|bosses|bosses2|bosses3|bestiary|bestiary2|bestiary3|bestiary4|bestiary5|bestiary6|items|suits|tiles|THEME : art review sheets (both graphics modes)
@@ -26151,7 +26432,8 @@ const Game = {
     blit(ctx, hs, VW / 2 - 30, 122);
     drawText(ctx, '× ' + pad(this.save.lives, 2), VW / 2 - 4, 140, PAL.w, 2);
     const gems = this.save.gems[this.levelKey] || [];
-    for (let i = 0; i < 3; i++) drawText(ctx, '*', VW / 2 - 14 + i * 10, 168, gems[i] ? PAL.a : PAL.K, 2);
+    // (the star gem slots: none for a course without star gems, the Gold Gondola)
+    for (let i = 0; i < (LEVELS[this.levelKey] ? Math.min(3, levelGemIds(this.levelKey).length) : 3); i++) drawText(ctx, '*', VW / 2 - 14 + i * 10, 168, gems[i] ? PAL.a : PAL.K, 2);
   },
   renderPlay(ctx) {
     const lv = this.level, p = this.player;
@@ -26229,10 +26511,11 @@ const Game = {
       drawText(ctx, 'M SOUND ' + (Sound.muted ? 'OFF' : 'ON'), VW / 2, 180, PAL.G, 1, 'center');
     }
   },
-  // The satchel panel (world map only): 8x2 slots, the ready item marked, the
+  // The satchel panel (world map only): SATCHEL_COLS x 4 slots, the ready item marked, the
   // chosen item's name and the action list.
   drawSatchel(ctx, y0, sel, act, msg) {
-    const s = this.save, w = 180, x0 = Math.floor((VW - w) / 2), h = 88;
+    const cols = SATCHEL_COLS, rows = Math.ceil(SATCHEL_MAX / SATCHEL_COLS);
+    const s = this.save, w = cols * 20 + 20, x0 = Math.floor((VW - w) / 2), h = rows * 20 + 49;
     const ready = this.readyIndex();
     this.panel(ctx, x0, y0, w, h, 0.92);
     // leather strap across the top: the satchel look
@@ -26247,7 +26530,7 @@ const Game = {
     drawText(ctx, 'SATCHEL', x0 + 6, y0 + 3, PAL.Y);
     drawText(ctx, s.items.length + '/' + SATCHEL_MAX, x0 + w - 6, y0 + 3, PAL.Y, 1, 'right');
     for (let i = 0; i < SATCHEL_MAX; i++) {
-      const cx = x0 + 10 + (i % 8) * 20, cy = y0 + 15 + Math.floor(i / 8) * 20;
+      const cx = x0 + 10 + (i % cols) * 20, cy = y0 + 15 + Math.floor(i / cols) * 20;
       ctx.fillStyle = i === sel ? PAL.y : PAL.K;
       ctx.fillRect(cx - 1, cy - 1, 20, 20);
       ctx.fillStyle = i === sel ? PAL.k : 'rgba(27,20,41,0.95)';
@@ -26262,16 +26545,16 @@ const Game = {
         ctx.fillRect(cx + 17, cy + 14, 1, 4);
       }
     }
-    const cur = sel < 16 ? s.items[sel] : null;
-    let name = cur ? ITEM_NAMES[cur] + (sel === ready ? '  (READY)' : '') : sel < 16 ? 'EMPTY' : '';
+    const cur = sel < SATCHEL_MAX ? s.items[sel] : null;
+    let name = cur ? ITEM_NAMES[cur] + (sel === ready ? '  (READY)' : '') : sel < SATCHEL_MAX ? 'EMPTY' : '';
     if (msg) name = msg;
-    drawText(ctx, name, VW / 2, y0 + 58, msg ? PAL.y : PAL.w, 1, 'center');
-    if (cur) drawText(ctx, ITEM_USE[cur] || '', VW / 2, y0 + 67, PAL.c, 1, 'center');  // what it is for
+    drawText(ctx, name, VW / 2, y0 + rows * 20 + 18, msg ? PAL.y : PAL.w, 1, 'center');
+    if (cur) drawText(ctx, ITEM_USE[cur] || '', VW / 2, y0 + rows * 20 + 27, PAL.c, 1, 'center');  // what it is for
     drawText(ctx, 'Z CHOOSE  Q/E READY  X CLOSE', VW / 2, y0 + h - 11, PAL.G, 1, 'center');
-    if (act && sel < 16) {
-      const cx = x0 + 10 + (sel % 8) * 20, cy = y0 + 15 + Math.floor(sel / 8) * 20;
+    if (act && sel < SATCHEL_MAX) {
+      const cx = x0 + 10 + (sel % cols) * 20, cy = y0 + 15 + Math.floor(sel / cols) * 20;
       // beside the chosen slot (left of it on the right half), above the name line
-      const ax = cx + 77 <= x0 + w ? cx + 21 : cx - 57, ay = sel < 8 ? cy - 1 : cy - 18;
+      const ax = cx + 77 <= x0 + w ? cx + 21 : cx - 57, ay = sel < cols ? cy - 1 : cy - 18;
       this.panel(ctx, ax, ay, 54, 37, 0.97);
       ['WEAR', 'LEAVE', 'DROP'].forEach((o, i) => {
         const on = act.sel === i;
@@ -26375,7 +26658,7 @@ const Game = {
     drawText(ctx, 'P', 146, 3, pFull ? PAL.k : PAL.g, 1, 'left', null);
     if (this.gateKey) blit(ctx, art('skey', Math.floor(this.frame / 8) % 4), 3, 13);
     const saved = s.gems[this.levelKey] || [];
-    for (let i = 0; i < 3; i++) drawText(ctx, '*', 162 + i * 6, 3, saved[i] || this.runGems.has(i) ? PAL.a : PAL.K);
+    for (let i = 0; i < (LEVELS[this.levelKey] ? Math.min(3, levelGemIds(this.levelKey).length) : 3); i++) drawText(ctx, '*', 162 + i * 6, 3, saved[i] || this.runGems.has(i) ? PAL.a : PAL.K);
     if (this.guide && this.drawGuide) this.drawGuide(ctx); // the Guide Lantern's banner (src/guide.js)
     // the form; with the Tailwind Plume, PLUME (its P meter stays full)
     if (p.plume) drawText(ctx, 'PLUME', 186, 3, PAL.Y);
@@ -27513,6 +27796,187 @@ function mapFeatProblems() {
   return out;
 }
 
+// ---- MIST CLOUDS: one Mist Puff hidden in a course of every world --------------
+// A secret find, off the main path: the block that holds it gives the Mist Puff
+// once per game (save.found[course].mist, also the completion tracker's 'mist'),
+// a coin after that. Picked up in a course it goes into the satchel (a full
+// satchel: it waits for the next map visit, keepItem / mapPendingIn). Three kinds
+// of hiding place, each in three worlds; dir -1 mirrors the place:
+//   steps: two hidden blocks lead up to an empty stone ledge high over the
+//          ground; an invisible block over the ledge holds the Mist Puff
+//   room:  two hidden blocks lead up to a floating ledge with a log; the log
+//          goes down into a small cloud room ('mist' area) whose block holds the
+//          Mist Puff; the room's far log brings Kip back to the ledge
+//   vine:  an invisible block over a tuft of grass grows a vine; it climbs into
+//          the cloud room, whose far log brings Kip back down onto a small ledge
+// The place is found in the built course (a flat stretch of ground with open sky
+// over it, no foe, prop or sign near it, nearest to `at` of the way), so it
+// follows any change of the course layout; mistCloudProblems() reports a course
+// where none fits. The courses' own data (src/course.js) is not changed: the
+// main area's build gets the place on top (MIST_SPOTS), and the Super NES
+// export (which does not load this file) keeps the courses as they are.
+const MIST_CLOUDS = {
+  1: { course: '1-5', style: 'steps', at: 0.6 },
+  2: { course: '2-5', style: 'room', at: 0.45 },
+  3: { course: '3-2', style: 'vine', at: 0.7 },
+  4: { course: '4-5', style: 'steps', at: 0.35, dir: -1 },
+  5: { course: '5-5', style: 'room', at: 0.7, dir: -1 },
+  6: { course: '6-3', style: 'vine', at: 0.4 },
+  7: { course: '7-3', style: 'steps', at: 0.8 },
+  8: { course: '8-3', style: 'room', at: 0.3 },
+  9: { course: '9-5', style: 'vine', at: 0.55, dir: -1 },
+};
+// ξ hidden block with the Mist Puff, ς block with the Mist Puff (cloud rooms),
+// ϟ hidden block with a vine
+Object.assign(CHAR_TILE, { 'ξ': T.HIDDEN, 'ς': T.QBLOCK, 'ϟ': T.HIDDEN });
+Object.assign(CHAR_CONTENT, { 'ξ': 'mist', 'ς': 'mist', 'ϟ': 'vine' });
+const MIST_W = 13; // the stretch of ground a place takes (tiles)
+const MIST_SPOTS = {}; // world -> { course, style, dir, x, gy, tags, block: { area, x, y } }
+const MIST_PROBLEMS = [];
+// the world whose Mist Puff hides in course key (0: none)
+function mistWorldOf(key) {
+  for (const [w, M] of Object.entries(MIST_CLOUDS)) if (M.course === key) return +w;
+  return 0;
+}
+// a flat stretch of MIST_W tiles in built area b: ground at the same row, open
+// sky over it, no prop, foe or sign within 3 tiles; the one nearest to at * w
+function mistSpot(b, at, signs) {
+  const cols = [];
+  for (let x = 0; x < b.w; x++) {
+    let g = -1;
+    for (let y = 0; y < b.h; y++) if (b.rows[y][x] !== '.') { g = y; break; }
+    cols.push(g >= 10 && b.rows[g][x] === '#' ? g : -1);
+  }
+  const busy = new Set();
+  for (const e of b.extra) {
+    const x0 = Math.floor(e.x !== undefined ? e.x : e.x0 !== undefined ? e.x0 : -99), x1 = Math.ceil(e.x1 !== undefined ? e.x1 : x0 + (e.range || 0) + 2);
+    for (let x = x0 - 3; x <= x1 + 3; x++) busy.add(x);
+  }
+  for (const s of signs || []) for (let x = s.x - 3; x <= s.x + 3; x++) busy.add(x);
+  const fits = (x) => {
+    if (x < 8 || x + MIST_W + 8 > b.w || cols[x] < 0) return false;
+    for (let k = -1; k <= MIST_W; k++) if (cols[x + k] !== cols[x] || busy.has(x + k)) return false;
+    return true;
+  };
+  const want = Math.round(at * b.w);
+  for (let d = 0; d < b.w; d++) {
+    for (const x of [want + d, want - d]) if (fits(x)) return { x, gy: cols[x] };
+  }
+  return null;
+}
+// warp log digits no area of course L uses yet
+function mistTags(L) {
+  const used = new Set(Object.keys(L.warps || {}));
+  for (const A of Object.values(L.areas)) {
+    const b = new AreaBuilder(A.w, A.h || 14);
+    A.build(b);
+    for (const r of b.rows) for (const ch of r) if (ch >= '1' && ch <= '9') used.add(ch);
+  }
+  return '123456789'.split('').filter((t) => !used.has(t));
+}
+// the place itself, on top of the built main area (P = MIST_SPOTS[w])
+function mistPlace(b, P) {
+  const g = P.gy, X = (dx) => (P.dir < 0 ? P.x + MIST_W - 1 - dx : P.x + dx);
+  // a log is two tiles wide: its left tile, mirrored
+  const tubeX = (dx) => (P.dir < 0 ? X(dx + 1) : X(dx));
+  if (P.style === 'steps') {
+    b.set(X(2), g - 1, 'q');
+    b.set(X(2), g - 3, 'H');
+    b.set(X(5), g - 6, 'H');
+    for (let dx = 7; dx <= 9; dx++) b.set(X(dx), g - 7, 'X');
+    b.set(X(8), g - 10, 'ξ');
+  } else if (P.style === 'room') {
+    b.set(X(2), g - 1, 'q');
+    b.set(X(2), g - 3, 'H');
+    b.set(X(5), g - 6, 'H');
+    for (let dx = 7; dx <= 10; dx++) b.set(X(dx), g - 6, 'X');
+    b.tube(tubeX(8), g - 7, P.tags.in, g - 7);
+  } else {
+    b.set(X(4), g - 1, 'q');
+    b.set(X(4), g - 4, 'ϟ');
+    for (let dx = 8; dx <= 11; dx++) b.set(X(dx), g - 5, 'X');
+    b.tube(tubeX(9), g - 6, P.tags.back, g - 6);
+  }
+}
+// the cloud room: Kip comes out of log `arrive` (or climbs in on the vine at the
+// left end), cloud steps up to the block with the Mist Puff, log `exit` at the end
+function mistRoom(b, P) {
+  const w = b.w, gy = b.h - 2, k = P.world % 3;
+  b.ground(0, w - 1);
+  if (P.tags.arrive) b.tube(2, gy - 2, P.tags.arrive, gy - 1);
+  b.put(6, gy - 2, 'ooo');
+  const s1 = 9 + k, s2 = 14 + k;
+  b.put(s1, gy - 3, '===');
+  b.put(s2, gy - 6, '====');
+  b.put(s1, gy - 4, 'ooo');
+  b.set(s2 + 2, gy - 9, 'ς');
+  b.put(s2 + 6, gy - 3, 'oooo');
+  b.tube(w - 5, gy - 2, P.tags.exit, gy - 1);
+}
+(function mistCloudsInstall() {
+  for (const [ws, M] of Object.entries(MIST_CLOUDS)) {
+    const w = +ws, L = LEVELS[M.course], name = `W${w} Mist Puff in ${M.course}`;
+    if (!L || !L.areas.main) { MIST_PROBLEMS.push(`${name}: no such course`); continue; }
+    if (L.areas.mist) { MIST_PROBLEMS.push(`${name}: the course has a 'mist' area already`); continue; }
+    if (M.style === 'vine' && L.areas.main.vineTo) { MIST_PROBLEMS.push(`${name}: its main area has a vine already`); continue; }
+    const A = L.areas.main, b0 = new AreaBuilder(A.w, A.h || 14);
+    A.build(b0);
+    const spot = mistSpot(b0, M.at, A.signs);
+    const free = mistTags(L);
+    if (!spot) { MIST_PROBLEMS.push(`${name}: no flat stretch of ${MIST_W} tiles with open sky`); continue; }
+    if (free.length < 3) { MIST_PROBLEMS.push(`${name}: out of warp log tags`); continue; }
+    const P = MIST_SPOTS[w] = { world: w, course: M.course, style: M.style, dir: M.dir || 1, x: spot.x, gy: spot.gy, tags: {} };
+    if (M.style !== 'steps') {
+      const room = { w: 32, theme: w % 2 ? 'sky' : 'sky:night', music: 'sky', build(b) { mistRoom(b, P); } };
+      if (M.style === 'room') {
+        P.tags = { in: free[0], arrive: free[1], exit: free[2] };
+        L.warps[P.tags.in] = ['mist', P.tags.arrive];
+        L.warps[P.tags.exit] = ['main', P.tags.in];
+      } else {
+        P.tags = { exit: free[0], back: free[1] };
+        L.warps[P.tags.exit] = ['main', P.tags.back];
+        A.vineTo = { area: 'mist', x: 2, y: 11 };
+      }
+      L.areas.mist = room;
+    }
+    const orig = A.build;
+    A.build = function (b) { orig.call(this, b); mistPlace(b, P); };
+    P.block = M.style === 'steps' ? { area: 'main', x: P.dir < 0 ? P.x + MIST_W - 9 : P.x + 8, y: P.gy - 10 } : { area: 'mist', x: 16 + (w % 3), y: 3 };
+  }
+})();
+// what is wrong with the Mist Puff places (empty when all is well; tests/sim.js)
+function mistCloudProblems() {
+  const out = MIST_PROBLEMS.slice();
+  for (let w = 1; w <= WORLDS.length; w++) {
+    const M = MIST_CLOUDS[w], P = MIST_SPOTS[w];
+    if (!M) { out.push(`World ${w} has no Mist Puff`); continue; }
+    if (!P) continue;
+    if (parseInt(M.course, 10) !== w) out.push(`W${w} Mist Puff: ${M.course} is not a course of World ${w}`);
+    const at = findInArea(M.course, P.block.area, P.style === 'steps' ? 'ξ' : 'ς');
+    if (!at || at.x !== P.block.x || at.y !== P.block.y) out.push(`W${w} Mist Puff: its block is not where MIST_SPOTS says`);
+    if (!WORLDS[w - 1] || !Object.values(WORLDS[w - 1].nodes).includes(M.course)) out.push(`W${w} Mist Puff: ${M.course} is not on the map`);
+  }
+  return out;
+}
+// the secrets guide entries (kind 'mist-cloud'; the tracker counts them: 'mist')
+function mistCloudSecrets() {
+  const out = [];
+  for (const [ws, P] of Object.entries(MIST_SPOTS)) {
+    const key = P.course, at = { x: P.x, w: LEVELS[key].areas.main.w };
+    const side = P.dir < 0 ? 'up and to the left' : 'up and to the right';
+    out.push({
+      world: +ws, kind: 'mist-cloud', name: 'MIST PUFF', course: key,
+      hint: { steps: 'AN EMPTY LEDGE IN THE SKY IS NOT EMPTY.', room: 'A LOG FLOATS WHERE NO STEPS LEAD.', vine: 'A TUFT OF GRASS UNDER EMPTY SKY.' }[P.style],
+      how: `In ${key} ${LEVELS[key].name}, ${wayThrough(at)}, ` + {
+        steps: `a lone tuft of grass grows on open ground under a high, empty stone ledge. Jump under the air over the tuft: a hidden block appears. Bump out a second one ${side}, climb onto the ledge and jump straight up from its middle: an invisible block gives the Mist Puff.`,
+        room: `a lone tuft of grass grows on open ground under a floating ledge with a log. Jump under the air over the tuft: a hidden block appears. Bump out a second one ${side}, climb onto the ledge and go down the log into a cloud room: climb the cloud steps and bump the block at the top for the Mist Puff. The log at the far end brings Kip back to the ledge.`,
+        vine: 'a lone tuft of grass grows on open ground near a small floating ledge. Jump under the air over the tuft: an invisible block grows a vine. Climb it to a cloud room: climb the cloud steps and bump the block at the top for the Mist Puff. The log at the far end brings Kip back down onto the ledge.',
+      }[P.style] + ' The Mist Puff floats down and goes into the satchel (one per game; the block gives a coin after that). Used on the world map while Kip stands on a course he has not cleared, it lets him walk on past that course once; not a fortress, an airship or a castle.',
+    });
+  }
+  return out;
+}
+
 // ---- the secrets guide (SECRETS in src/secrets.js) ---------------------------
 // the two nodes a road cell of world w runs between (along '+' cells)
 function featRoadEnds(w, x0, y0) {
@@ -27626,6 +28090,8 @@ function mapFeatSecrets() {
       }
     });
   }
+  // the Mist Puffs hidden in the courses (MIST_CLOUDS)
+  out.push(...mistCloudSecrets());
   return out;
 }
 if (typeof SECRETS !== 'undefined') SECRETS.push(...mapFeatSecrets());
@@ -27860,6 +28326,17 @@ function mapEventLevel(kind, w, f) {
         if (sn) { m.walk = null; this.restoreMapPos(); this.startMapEvent('snare', sn); return; }
       }
     }
+    // a raised drawbridge in the way: say so (the road is open again after any course)
+    if (!m.walk && !m.sail && !m.unlock && !m.inv && !m.select && !m.list) {
+      for (const [b, dx, dy] of [['left', -1, 0], ['right', 1, 0], ['up', 0, -1], ['down', 0, 1]]) {
+        if (!Input.pressed(b) || WorldMap.route(this.curNode(), dx, dy)) continue;
+        const turn = s.mapTurn;
+        s.mapTurn = 0; // (every drawbridge down)
+        const r = WorldMap.route(this.curNode(), dx, dy);
+        s.mapTurn = turn;
+        if (r) { this.mapMsg('THE BRIDGE IS UP: FINISH A COURSE!'); Sound.sfx('bump'); }
+      }
+    }
     return orig.call(this);
   });
   // a patrol battle is won when no foe is left: the patrol's chest opens
@@ -27920,7 +28397,9 @@ function mapEventLevel(kind, w, f) {
       const a = WorldMap.nodes.A, to = this.airshipHop(a);
       if (to) {
         (s.airship || (s.airship = {}))[w] = to;
-        if (this.curNode() === 'A') this.setNode(this.nearestNode(a.x, a.y, 'A') || 'S');
+        // (back to the nearest cleared node: never onto the castle past the airship;
+        // after a Mist Puff walk past an uncleared course, the nearest node but the castle)
+        if (this.curNode() === 'A') this.setNode(this.nearestNode(a.x, a.y, 'A', (ch) => this.nodeCleared(ch)) || this.nearestNode(a.x, a.y, 'A', (ch) => ch !== 'C') || 'S');
         this.mapNews = 'THE AIRSHIP FLEW AWAY!';
       }
     }
@@ -27933,7 +28412,7 @@ function mapEventLevel(kind, w, f) {
     if (this.state !== 'map') return 'ONLY ON THE WORLD MAP!';
     const msg = this.useMapItem(it);
     if (msg.startsWith('!')) return msg.slice(1);
-    this.takeItem(i);
+    this.useUpItem(i);
     Store.save(s);
     this.mapItemMsg = { msg, frame: this.frame };
     Sound.sfx(it === 'flute' ? 'bell' : it === 'cracker' ? 'break' : it === 'mist' ? 'poof' : 'check');
@@ -27957,7 +28436,8 @@ function mapEventLevel(kind, w, f) {
   // a map item that finds the satchel full waits for the next map visit with room
   wrap(Game, 'keepItem', function (orig, kind, x, y) {
     const s = this.save;
-    if (!MAP_ITEMS[kind] || s.items.length < SATCHEL_MAX) return orig.call(this, kind, x, y);
+    // (FULL SATCHEL: a map item the satchel already holds is not stored twice: Game.keepItem)
+    if (!MAP_ITEMS[kind] || s.items.length < SATCHEL_MAX || (this.endlessSatchel() && s.items.includes(kind))) return orig.call(this, kind, x, y);
     (s.mapPending || (s.mapPending = [])).push(kind);
     if (x !== undefined) this.parts.push(new Popup(x, y - 12, 'SATCHEL FULL', PAL.c));
     return 'pending';
@@ -28112,8 +28592,16 @@ Object.assign(Game, {
     }
     if (it === 'mist') {
       if (!LEVELS[WorldMap.keys[cur]] || this.nodeCleared(cur)) return '!THE WAY IS OPEN ALREADY';
+      // (never past a boss: a castle, the last castle 9-C, a fortress or an
+      // airship; and only where a road leads on to a node not cleared yet. A
+      // road still blocked by its fortress is no road: WorldMap.route)
+      const L = LEVELS[WorldMap.keys[cur]];
+      if (L.castle || L.fortress || L.airship) return '!THE MIST CANNOT HIDE KIP FROM A BOSS';
+      const ways = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => WorldMap.route(cur, dx, dy)).filter(Boolean);
+      if (!ways.some((r) => !this.nodeCleared(r.to))) return '!THE WAY IS OPEN ALREADY';
       s.mist = { w, node: cur };
-      return 'THE MIST HIDES KIP: WALK ON PAST IT';
+      const msg = 'THE MIST CARRIES YOU PAST ' + L.name;
+      return textWidth(msg) <= 192 ? msg : 'THE MIST CARRIES YOU PAST ' + WorldMap.keys[cur];
     }
     if (it === 'mooring') {
       if (!WorldMap.nodes.A) return '!NO AIRSHIP IN THIS WORLD';
@@ -28150,8 +28638,9 @@ Object.assign(Game, {
     const c = out[(hops[w] * 5) % out.length];
     return { x: c.x, y: c.y };
   },
-  // the node nearest to cell (x0, y0) along the roads (not `skip`), or null
-  nearestNode(x0, y0, skip) {
+  // the node nearest to cell (x0, y0) along the roads (not `skip`; with `ok`,
+  // only a node ok(ch) accepts: the roads do not lead on through the others), or null
+  nearestNode(x0, y0, skip, ok) {
     const seen = new Set([x0 + ',' + y0]);
     let front = [{ x: x0, y: y0 }];
     for (let d = 0; d < 99 && front.length; d++) {
@@ -28161,7 +28650,7 @@ Object.assign(Game, {
           const x = c.x + dx, y = c.y + dy, k = x + ',' + y, ch = WorldMap.cell(x, y);
           if (seen.has(k)) continue;
           seen.add(k);
-          if (WorldMap.keys[ch] !== undefined && ch !== skip && WorldMap.visible(ch)) return ch;
+          if (WorldMap.keys[ch] !== undefined && ch !== skip && WorldMap.visible(ch)) { if (!ok || ok(ch)) return ch; continue; }
           if (ch === '+' || (FORT_PATHS[ch] && WorldMap.isPath(x, y))) next.push({ x, y });
         }
       }
@@ -28196,6 +28685,80 @@ Object.assign(Game, {
       blit(ctx, art('knight', p.sleep ? 0 : f2), x, y - 3 - (p.sleep ? 0 : f2));
       if (p.sleep) drawText(ctx, 'Z', x + 12, y - 8 - f2 * 2, PAL.w);
     }
+  },
+});
+
+// ---- Mist Puff hooks (MIST_CLOUDS): the block, the puff, the walk on the map ----
+(function mistCloudHooks() {
+  const wrap = (obj, name, fn) => { const orig = obj[name]; obj[name] = function (...a) { return fn.call(this, orig, ...a); }; };
+  // the block of a Mist Puff: the puff while this world's one has not been
+  // found in this game, a coin after that
+  wrap(Level.prototype, 'hitBlock', function (orig, tx, ty, by) {
+    const i = ty * this.w + tx, id = this.get(tx, ty), g = this.game;
+    if (this.content.get(i) !== 'mist' || (id !== T.HIDDEN && id !== T.QBLOCK)) return orig.call(this, tx, ty, by);
+    if (!g.mistWanted()) { this.content.set(i, 'coin'); return orig.call(this, tx, ty, by); }
+    this.set(tx, ty, T.USED);
+    this.content.delete(i);
+    this.bump(tx, ty);
+    g.spawnItem(tx, ty, 'mist');
+    g.bumpAbove(tx, ty);
+    return true;
+  });
+  // the puff floats down slowly, swaying, and settles on the floor
+  wrap(Item.prototype, 'update', function (orig) {
+    if (this.kind !== 'mist' || this.emergeT > 0) return orig.call(this);
+    this.t++;
+    this.vx = Math.sin(this.t * 0.05) * 0.5;
+    this.vy = 0.45;
+    const r = this.lv.move(this);
+    if (r.down) this.vy = 0;
+    if (this.t % 10 === 0) this.game.sparkle(this.x + rand(0, 14), this.y + rand(4, 14), '#e6f8ff');
+    this.offscreenDead();
+  });
+  wrap(Game, 'collectItem', function (orig, it) {
+    if (it.kind !== 'mist' || it.dead) return orig.call(this, it);
+    it.dead = true;
+    this.noteMistFound();
+    Sound.sfx('chest');
+    this.score(1000, it.cx, it.y);
+    this.keepItem('mist', it.cx, it.y);
+    Store.save(this.save);
+  });
+  // a walk that the Mist Puff allowed: the cloud under Kip and its sound
+  wrap(Game, 'secretLink', function (orig, a, b) {
+    const m = this.save.mist, r = orig.call(this, a, b);
+    if (r && m && m.node === a && !this.save.mist) this.mistTo = b;
+    return r;
+  });
+  wrap(Game, 'updateMap', function (orig) {
+    const r = orig.call(this), m = this.map;
+    if (this.mistTo && m.walk && !m.walk.mist && m.walk.to === this.mistTo) { m.walk.mist = true; Sound.sfx('poof'); }
+    if (this.mistTo && !m.walk) this.mistTo = null;
+    return r;
+  });
+  wrap(Game, 'drawPanels', function (orig, ctx, oy) {
+    const r = orig.call(this, ctx, oy), m = this.map;
+    if (m.walk && m.walk.mist) {
+      const f = Math.floor(this.frame / 8) % 2;
+      blit(ctx, art('mist', f), m.x - 14, m.y + oy - 4);
+      blit(ctx, art('mist', 1 - f), m.x - 2, m.y + oy - 5);
+    }
+    return r;
+  });
+})();
+Object.assign(Game, {
+  mistTo: null,
+  // this course hides a Mist Puff that this game has not found yet
+  mistWanted() {
+    const key = this.levelKey;
+    return !this.mapEvent && !!mistWorldOf(key) && !((this.save.found || {})[key] || {}).mist;
+  },
+  // found: kept at once (one Mist Puff per world and game), and on the tracker
+  noteMistFound() {
+    const s = this.save, key = this.levelKey;
+    this.noteFind('mist');
+    if (this.demo || !mistWorldOf(key)) return;
+    ((s.found || (s.found = {}))[key] || (s.found[key] = {})).mist = 1;
   },
 });
 
@@ -28379,10 +28942,13 @@ Object.assign(Game, {
     return { done: null, busy };
   },
   // Codes that change the save (FULL SATCHEL, 99 LIVES, ALL WORLDS OPEN) are
-  // applied whenever a save is chosen on the title screen.
+  // applied whenever a save is chosen on the title screen. While FULL SATCHEL is
+  // on, items never run out (Game.useUpItem, Game.endlessSatchel in src/game.js).
   applyCodes(s) {
     if (this.codes.fullsatchel) {
-      s.items = FULL_SATCHEL.filter((k) => ITEM_IDS[k] !== undefined).slice(0, SATCHEL_MAX);
+      // satchel items: ITEM_IDS, the map-only items (Gondola Bell) and the map items
+      const known = (k) => ITEM_IDS[k] !== undefined || MAP_ONLY_ITEMS.includes(k) || (typeof MAP_ITEMS !== 'undefined' && !!MAP_ITEMS[k]);
+      s.items = FULL_SATCHEL.filter(known).slice(0, SATCHEL_MAX);
       s.ready = 0;
     }
     if (this.codes.lives99) s.lives = 99;
