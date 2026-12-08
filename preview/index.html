@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Kip's Quest</title>
 <meta name="author" content="David Gonzalez">
 <meta name="copyright" content="© 2026 David Gonzalez. All rights reserved.">
@@ -11,22 +11,11 @@
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #0c0814; } }
   :root[data-theme="dark"] { --bg: #0c0814; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
   body { display: flex; align-items: center; justify-content: center; font-family: ui-monospace, Menlo, Consolas, monospace; }
-  #game { image-rendering: pixelated; image-rendering: crisp-edges; display: block; background: #000; }
-  #touch { position: fixed; inset: 0; pointer-events: none; display: none; }
-  body.touch #touch { display: block; }
-  .tb { position: absolute; pointer-events: auto; border: 2px solid var(--line); background: var(--btn); color: var(--fg); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; }
-  .tb.on { background: var(--btn-on); }
-  #dpad { position: absolute; left: 16px; bottom: 16px; width: 150px; height: 150px; pointer-events: auto; border-radius: 50%; border: 2px solid var(--line); background: var(--btn); }
-  #dpad::before, #dpad::after { content: ''; position: absolute; background: var(--line); }
-  #dpad::before { left: 50%; top: 18%; width: 2px; height: 64%; }
-  #dpad::after { top: 50%; left: 18%; height: 2px; width: 64%; }
-  #bA { right: 16px; bottom: 40px; width: 72px; height: 72px; }
-  #bB { right: 100px; bottom: 16px; width: 64px; height: 64px; }
-  #bT { right: 28px; bottom: 124px; width: 52px; height: 52px; font-size: 14px; }
-  #bS { right: 16px; top: 16px; width: 64px; height: 36px; border-radius: 18px; font-size: 12px; }
-  #bI { right: 88px; top: 16px; width: 64px; height: 36px; border-radius: 18px; font-size: 12px; }
+  #game { image-rendering: pixelated; image-rendering: crisp-edges; display: block; background: #000; touch-action: none; -webkit-touch-callout: none; }
+  /* the on-screen touch controls: src/touch.js (it adds body.touch) */
   #focus { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); padding: 8px 14px; border-radius: 18px; border: 2px solid var(--line); background: rgba(12, 8, 20, 0.85); color: var(--fg); font-size: 14px; cursor: pointer; }
   #focus[hidden], body.touch #focus { display: none; }
 </style>
@@ -34,14 +23,6 @@
 <body>
 <canvas id="game" width="256" height="224" aria-label="Kip's Quest game screen"></canvas>
 <button id="focus" type="button" hidden>Click here to play with the keyboard</button>
-<div id="touch" aria-hidden="true">
-  <div id="dpad"></div>
-  <div class="tb" id="bB" data-btn="run">B</div>
-  <div class="tb" id="bA" data-btn="jump">A</div>
-  <div class="tb" id="bT" data-btn="twirl">TW</div>
-  <div class="tb" id="bS" data-btn="start">PAUSE</div>
-  <div class="tb" id="bI" data-btn="drop">ITEM</div>
-</div>
 <script>
 // player build: debug URL hash switches off (src/game.js debugStart, src/gfx.js)
 const KIP_DEV = false;
@@ -79,9 +60,14 @@ function makeCanvas(w, h) {
 const Input = {
   keys: Object.create(null),
   touch: Object.create(null),
+  // buttons held for one poll only: a tap on a menu line (src/touch.js)
+  tap: Object.create(null),
   cur: Object.create(null),
   prev: Object.create(null),
   override: null, // optional function returning a button state (demo / tests)
+  // the device the player used last ('key', 'pad' or 'touch'): every button
+  // name on screen follows it (btn, btnText)
+  device: 'key',
   activated: false, // a key, click or touch happened since the last check (starts the sound)
   KEYMAP: {
     ArrowLeft: 'left', KeyA: 'left',
@@ -102,6 +88,7 @@ const Input = {
       const b = this.KEYMAP[e.code];
       if (b) {
         this.keys[e.code] = true;
+        this.device = 'key';
         e.preventDefault();
       }
       this.activated = true;
@@ -126,7 +113,9 @@ const Input = {
     this.prev = this.cur;
     const s = Object.create(null);
     for (const code in this.keys) if (this.keys[code]) s[this.KEYMAP[code]] = true;
-    for (const b in this.touch) if (this.touch[b]) s[b] = true;
+    for (const b in this.touch) if (this.touch[b]) { s[b] = true; this.device = 'touch'; }
+    for (const b in this.tap) s[b] = true;
+    this.tap = Object.create(null);
     let pads = [];
     if (!this.noPads && typeof navigator !== 'undefined' && navigator.getGamepads) {
       // embedded frames may forbid the gamepad feature: then getGamepads() throws
@@ -149,6 +138,7 @@ const Input = {
       if (B(15) || ax > 0.5) s.right = true;
       // any button at all (the "press any key" gate also accepts unmapped ones)
       for (let i = 0; i < p.buttons.length; i++) if (B(i)) s.pad = true;
+      if (s.pad || Math.abs(ax) > 0.5 || Math.abs(ay) > 0.5) this.device = 'pad';
     }
     if (s.twirl) s.jump = true; // twirl is a jump too (menus, the jump hold)
     // the player's real buttons stay readable while a demo or test drives the game
@@ -181,6 +171,29 @@ const Input = {
     return a;
   },
 };
+
+// ---------------------------------------------------------------------------
+// Button names on screen: the names of the device the player used last
+// (Input.device). The keyboard keys of Input.KEYMAP; a gamepad by the standard
+// mapping that Input.poll reads: A (button 0, B too) jump, X (2) run, Y (3)
+// twirl, START (9), SELECT / BACK (8) drop, LB / RB (4 / 5) choose the ready
+// item; the touch buttons by their labels (src/touch.js TouchPad.LABELS; no
+// mute). An empty name: the device has no such button.
+// ---------------------------------------------------------------------------
+const BTN_NAMES = {
+  key: { jump: 'Z', run: 'X', twirl: 'V', start: 'ENTER', prev: 'Q', next: 'E', drop: 'C', mute: 'M', move: 'ARROWS' },
+  pad: { jump: 'A', run: 'X', twirl: 'Y', start: 'START', prev: 'LB', next: 'RB', drop: 'SELECT', mute: '', move: 'D-PAD' },
+  touch: { jump: 'JUMP', run: 'RUN', twirl: 'TWIRL', start: 'PAUSE', prev: 'ITEM L', next: 'ITEM R', drop: 'DROP', mute: '', move: 'D-PAD' },
+};
+// the name of button b on the active device ('' if it has none)
+function btn(b) { return (BTN_NAMES[Input.device] || BTN_NAMES.key)[b] || ''; }
+// a prompt with {button} names filled in ('{jump} CHOOSE  {start} BACK'); a
+// part (between two spaces) naming a button the device lacks is left out; a
+// name that is also the next word says it once (touch: '{run} RUN' -> 'RUN')
+function btnText(str) {
+  return String(str).split('  ').filter((part) => !/\{(\w+)\}/.test(part) || [...part.matchAll(/\{(\w+)\}/g)].every((m) => btn(m[1])))
+    .map((part) => part.replace(/\{(\w+)\}( (\w+))?/g, (m, b, rest, word) => (word && btn(b) === word ? word : btn(b) + (rest || '')))).join('  ');
+}
 
 // ---------------------------------------------------------------------------
 // 3x5 bitmap font (each glyph = 15 bits, rows top to bottom)
@@ -244,6 +257,359 @@ function drawText(ctx, str, x, y, color = '#fffaf0', scale = 1, align = 'left', 
   else if (align === 'right') x -= textWidth(str, scale);
   ctx.drawImage(c, 0, 0, c.width, c.height, Math.round(x), Math.round(y), c.width * scale, c.height * scale);
 }
+
+</script>
+<script>
+// src/touch.js
+'use strict';
+// ---------------------------------------------------------------------------
+// Kip's Quest - on-screen touch controls (phones and tablets)
+//
+// Left: a D-pad (8 ways; the thumb slides from one direction to the next).
+// Right: JUMP (big), RUN and TWIRL; a thumb resting between two of them holds
+// both (RUN + JUMP). Small buttons: PAUSE (start), ITEM L / ITEM R (the ready
+// item: prev / next) and DROP. Every finger is tracked on its own (multi-touch),
+// and what the fingers hold goes into Input.touch (src/util.js), the same state
+// the keyboard and gamepads feed; Input.device becomes 'touch', so the prompts
+// name these buttons (BTN_NAMES.touch = TouchPad.LABELS).
+//
+// The page never zooms: pinch, double-tap and long-press are swallowed, and a
+// page that got zoomed anyway (some browsers ignore user-scalable=no) is set
+// back to scale 1 and fitted again. The controls show on touch screens (or at
+// the first touch): beside the game picture when the screen leaves room for
+// them (landscape), else over its bottom corners; in portrait the game sits at
+// the top and the controls below it, with a hint to turn the phone. The first
+// tap asks for full screen in landscape (failures are ignored) and starts the
+// sound. Tapping a line of the title, pause or game over menu picks it; tapping
+// the picked line chooses it.
+// ---------------------------------------------------------------------------
+const TouchPad = {
+  active: false,
+  // the button labels, also the names the prompts use on a touch screen
+  LABELS: { jump: 'JUMP', run: 'RUN', twirl: 'TWIRL', start: 'PAUSE', prev: 'ITEM L', next: 'ITEM R', drop: 'DROP', mute: '', move: 'D-PAD' },
+  MAIN: ['jump', 'run', 'twirl'],
+  SMALL: ['prev', 'drop', 'start', 'next'],
+  // the right-hand cluster in a 176 x 176 box (scaled by k): centre x, y, radius
+  CLUSTER: { jump: [122, 116, 40], run: [46, 142, 31], twirl: [134, 38, 27] },
+  fingers: new Map(), // pointerId -> { kind: 'dpad' | 'main' | 'small' | 'tap', btns: [...] }
+  pos: {}, // where everything is on the page (CSS px): dpad / buttons { x, y, r } or { x, y, w, h }
+  els: {},
+  wentFull: false,
+
+  // ---- the 8-way D-pad: the directions held for a thumb at dx, dy from the centre ----
+  dirsAt(dx, dy, dead) {
+    if (Math.hypot(dx, dy) < dead) return [];
+    // 8 sectors of 45 degrees, 0 = right, clockwise (screen y points down)
+    const a = Math.atan2(dy, dx), sec = ((Math.round(a / (Math.PI / 4)) % 8) + 8) % 8;
+    return [['right'], ['right', 'down'], ['down'], ['left', 'down'], ['left'], ['left', 'up'], ['up'], ['right', 'up']][sec];
+  },
+  // the big buttons under a finger (a little wider than drawn, so two can be held at once)
+  mainAt(x, y) {
+    const out = [];
+    for (const b of this.MAIN) {
+      const p = this.pos[b];
+      if (p && Math.hypot(x - p.x, y - p.y) <= p.r * 1.22) out.push(b);
+    }
+    return out;
+  },
+  smallAt(x, y) {
+    for (const b of this.SMALL) {
+      const p = this.pos[b];
+      if (p && Math.abs(x - p.x) <= p.w / 2 + 6 && Math.abs(y - p.y) <= p.h / 2 + 6) return b;
+    }
+    return null;
+  },
+  inDpad(x, y) {
+    const d = this.pos.dpad;
+    return !!d && Math.hypot(x - d.x, y - d.y) <= d.r * 1.3;
+  },
+
+  // ---- setup ----
+  init() {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || !document.body || !window.matchMedia) return;
+    this.canvas = document.getElementById('game');
+    this.build();
+    this.guardZoom();
+    for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+      window.addEventListener(ev, (e) => this.onPointer(e), { passive: false });
+    }
+    const relayout = () => this.layout();
+    window.addEventListener('resize', relayout);
+    window.addEventListener('orientationchange', () => setTimeout(relayout, 120));
+    document.addEventListener('fullscreenchange', relayout);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => { this.unzoom(); this.layout(); });
+    }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseAll(); });
+    window.addEventListener('blur', () => this.releaseAll());
+    // a keyboard on a computer with a touch screen: the on-screen controls step aside
+    window.addEventListener('keydown', () => { if (this.active && !this.coarse()) this.disable(); });
+    if (this.coarse()) this.enable();
+  },
+  coarse() { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); },
+  build() {
+    const css = document.createElement('style');
+    css.textContent = `
+#kiptouch { position: fixed; inset: 0; pointer-events: none; display: none; z-index: 5; touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #fffaf0; }
+body.touch #kiptouch { display: block; }
+#kiptouch .kt { position: absolute; pointer-events: auto; touch-action: none; box-sizing: border-box;
+  border: 2px solid rgba(255, 250, 240, 0.55); background: rgba(255, 250, 240, 0.14);
+  display: flex; align-items: center; justify-content: center; font-weight: 700; letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px #0c0814; }
+#kiptouch .kt.on { background: rgba(255, 210, 63, 0.5); border-color: rgba(255, 230, 140, 0.9); }
+#kiptouch .kt-main { border-radius: 50%; }
+#kiptouch .kt-small { border-radius: 999px; background: rgba(255, 250, 240, 0.10); }
+#kiptouch .kt-dpad { border-radius: 50%; background: rgba(255, 250, 240, 0.10); }
+#kiptouch .kt-dpad i { position: absolute; width: 30%; height: 30%; background: rgba(255, 250, 240, 0.55); }
+#kiptouch .kt-dpad i.on { background: #ffd23f; }
+#kiptouch .kt-dpad i[data-d=up] { left: 35%; top: 6%; clip-path: polygon(50% 8%, 96% 92%, 4% 92%); }
+#kiptouch .kt-dpad i[data-d=down] { left: 35%; bottom: 6%; clip-path: polygon(4% 8%, 96% 8%, 50% 92%); }
+#kiptouch .kt-dpad i[data-d=left] { top: 35%; left: 6%; clip-path: polygon(8% 50%, 92% 4%, 92% 96%); }
+#kiptouch .kt-dpad i[data-d=right] { top: 35%; right: 6%; clip-path: polygon(8% 4%, 92% 50%, 8% 96%); }
+#kiptouch .kt-hint { position: absolute; left: 0; right: 0; text-align: center; font-size: 13px; opacity: 0.75; display: none; }
+body.touch.portrait #kiptouch .kt-hint { display: block; }
+`;
+    document.head.appendChild(css);
+    const root = document.createElement('div');
+    root.id = 'kiptouch';
+    root.setAttribute('aria-hidden', 'true');
+    const dpad = document.createElement('div');
+    dpad.className = 'kt kt-dpad';
+    for (const d of ['up', 'down', 'left', 'right']) {
+      const i = document.createElement('i');
+      i.dataset.d = d;
+      dpad.appendChild(i);
+    }
+    root.appendChild(dpad);
+    this.els.dpad = dpad;
+    for (const b of [...this.MAIN, ...this.SMALL]) {
+      const el = document.createElement('div');
+      el.className = 'kt ' + (this.MAIN.includes(b) ? 'kt-main' : 'kt-small');
+      el.dataset.b = b;
+      el.textContent = this.LABELS[b];
+      root.appendChild(el);
+      this.els[b] = el;
+    }
+    const hint = document.createElement('div');
+    hint.className = 'kt-hint';
+    hint.textContent = 'Turn your phone sideways for a bigger view';
+    root.appendChild(hint);
+    this.els.hint = hint;
+    // the safe area (notches, rounded corners, the home bar) as padding of a hidden probe
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;'
+      + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    root.appendChild(probe);
+    this.els.probe = probe;
+    document.body.appendChild(root);
+    // the prompts name the on-screen buttons (src/util.js btn / btnText)
+    if (typeof BTN_NAMES !== 'undefined') BTN_NAMES.touch = Object.assign({}, BTN_NAMES.touch, this.LABELS);
+  },
+  // no zoom, ever: pinch, double-tap, long-press, ctrl + wheel
+  guardZoom() {
+    const block = (e) => { if (e.cancelable) e.preventDefault(); };
+    for (const ev of ['touchstart', 'touchmove', 'touchend']) document.addEventListener(ev, block, { passive: false });
+    for (const ev of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu']) document.addEventListener(ev, block, { passive: false });
+    window.addEventListener('wheel', (e) => { if (e.ctrlKey) block(e); }, { passive: false });
+  },
+  // zoomed anyway: setting the viewport tag again makes the browser go back to scale 1
+  unzoom() {
+    const vv = window.visualViewport;
+    if (!vv || Math.abs(vv.scale - 1) < 0.01) return;
+    const m = document.querySelector('meta[name=viewport]');
+    if (!m) return;
+    const c = m.getAttribute('content');
+    m.setAttribute('content', c.replace('maximum-scale=1', 'maximum-scale=1.0'));
+    setTimeout(() => { m.setAttribute('content', c); this.layout(); }, 50);
+  },
+  enable() {
+    if (this.active) return;
+    this.active = true;
+    document.body.classList.add('touch');
+    this.layout();
+  },
+  disable() {
+    this.active = false;
+    this.releaseAll();
+    document.body.classList.remove('touch', 'portrait');
+    const s = this.canvas && this.canvas.style;
+    if (s) s.position = s.left = s.top = '';
+    window.dispatchEvent(new Event('resize')); // index.html fits the picture its own way again
+  },
+
+  // ---- layout (CSS px of the visible page) ----
+  layout() {
+    if (!this.active) return;
+    const vv = window.visualViewport, de = document.documentElement;
+    const zoomed = vv && Math.abs(vv.scale - 1) > 0.01;
+    const W = vv && !zoomed ? vv.width : de.clientWidth, H = vv && !zoomed ? vv.height : de.clientHeight;
+    if (!W || !H) return;
+    const cs = getComputedStyle(this.els.probe);
+    const sa = { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 };
+    const k = clamp(Math.min(W, H) / 390, 0.75, 1.3); // control size: 1 on a usual phone
+    const portrait = H > W;
+    // whole steps when they lose little, else a smooth fit
+    const snap = (s) => (s >= 2 && Math.floor(s) / s >= 0.85 ? Math.floor(s) : s);
+    const aw = W - sa.l - sa.r, ah = H - sa.t - sa.b;
+    let s;
+    if (portrait) s = snap(Math.min(aw / VW, (ah * 0.55) / VH));
+    else {
+      // beside the picture: one control column each side; the picture may
+      // shrink for them, down to 80% of the full fit (then the controls overlap it)
+      const full = Math.min(aw / VW, ah / VH), side = 186 * k;
+      s = snap(clamp((aw - 2 * side) / VW, full * 0.8, full));
+    }
+    const gw = Math.floor(VW * s), gh = Math.floor(VH * s);
+    const gx = Math.round(sa.l + (aw - gw) / 2), gy = Math.round(portrait ? sa.t : sa.t + (ah - gh) / 2);
+    if (this.canvas) {
+      const st = this.canvas.style;
+      st.position = 'fixed';
+      st.left = gx + 'px';
+      st.top = gy + 'px';
+      st.width = gw + 'px';
+      st.height = gh + 'px';
+    }
+    this.game = { x: gx, y: gy, w: gw, h: gh };
+    document.body.classList.toggle('portrait', portrait);
+    // D-pad bottom left, the button cluster bottom right
+    const bottom = H - sa.b - (portrait ? 34 : 14) * k;
+    const d = 142 * k;
+    this.pos.dpad = { x: sa.l + 14 * k + d / 2, y: bottom - d / 2, r: d / 2 };
+    const bx = W - sa.r - 180 * k, by = bottom - 176 * k;
+    for (const b of this.MAIN) {
+      const [cx, cy, r] = this.CLUSTER[b];
+      this.pos[b] = { x: bx + cx * k, y: by + cy * k, r: r * k };
+    }
+    // the small buttons: in the side room at the top (landscape), in a row under
+    // the hint (portrait), or in a row at the bottom centre (no side room)
+    const sw = 62 * k, sh = 32 * k, gap = 8 * k;
+    const room = gx - sa.l;
+    const place = (b, x, y) => { this.pos[b] = { x: x + sw / 2, y: y + sh / 2, w: sw, h: sh }; };
+    if (portrait) {
+      const y = gy + gh + 30 * k;
+      place('prev', sa.l + 12 * k, y); place('drop', sa.l + 12 * k + sw + gap, y);
+      place('start', W - sa.r - 12 * k - 2 * sw - gap, y); place('next', W - sa.r - 12 * k - sw, y);
+    } else if (room >= 2 * sw + gap + 20 * k) {
+      const y = sa.t + 12 * k, lx = sa.l + (room - 2 * sw - gap) / 2, rx = W - sa.r - room + (room - 2 * sw - gap) / 2;
+      place('prev', lx, y); place('drop', lx + sw + gap, y);
+      place('start', rx, y); place('next', rx + sw + gap, y);
+    } else if (room >= sw + 16 * k) {
+      const lx = sa.l + (room - sw) / 2, rx = W - sa.r - room + (room - sw) / 2, y = sa.t + 12 * k;
+      place('prev', lx, y); place('drop', lx, y + sh + gap);
+      place('next', rx, y); place('start', rx, y + sh + gap);
+    } else {
+      const y = H - sa.b - sh - 10 * k, x0 = W / 2 - 2 * sw - 1.5 * gap;
+      this.SMALL.forEach((b, i) => place(b, x0 + i * (sw + gap), y));
+    }
+    // the elements
+    const put = (el, x, y, w, h) => { const t = el.style; t.left = x + 'px'; t.top = y + 'px'; t.width = w + 'px'; t.height = h + 'px'; };
+    const dp = this.pos.dpad;
+    put(this.els.dpad, dp.x - dp.r, dp.y - dp.r, 2 * dp.r, 2 * dp.r);
+    for (const b of this.MAIN) {
+      const p = this.pos[b];
+      put(this.els[b], p.x - p.r, p.y - p.r, 2 * p.r, 2 * p.r);
+      this.els[b].style.fontSize = Math.round((b === 'jump' ? 17 : 14) * k) + 'px';
+    }
+    for (const b of this.SMALL) {
+      const p = this.pos[b];
+      put(this.els[b], p.x - p.w / 2, p.y - p.h / 2, p.w, p.h);
+      this.els[b].style.fontSize = Math.round(12 * k) + 'px';
+    }
+    this.els.hint.style.top = (gy + gh + 6 * k) + 'px';
+  },
+
+  // ---- fingers ----
+  onPointer(e) {
+    if (e.pointerType === 'mouse') return;
+    const x = e.clientX, y = e.clientY;
+    if (e.type === 'pointerdown') {
+      if (!this.active) this.enable();
+      if (typeof Sound !== 'undefined') Sound.unlock();
+      let f = null;
+      if (this.inDpad(x, y)) f = { kind: 'dpad', btns: this.dpadDirs(x, y) };
+      else if (this.smallAt(x, y)) f = { kind: 'small', btns: [this.smallAt(x, y)] };
+      else if (this.mainAt(x, y).length) f = { kind: 'main', btns: this.mainAt(x, y) };
+      else if (this.onGame(x, y)) { this.menuTap(x, y); f = { kind: 'tap', btns: [] }; }
+      if (f) { this.fingers.set(e.pointerId, f); this.refresh(); }
+      return;
+    }
+    const f = this.fingers.get(e.pointerId);
+    if (e.type === 'pointermove') {
+      if (!f) return;
+      if (f.kind === 'dpad') f.btns = this.dpadDirs(x, y);
+      else if (f.kind === 'main') {
+        // slide between the big buttons; off them the last ones stay held
+        const hit = this.mainAt(x, y);
+        if (hit.length) f.btns = hit;
+      }
+      this.refresh();
+      return;
+    }
+    // up / cancel
+    if (e.type === 'pointerup') {
+      this.goFull();
+      if (typeof Sound !== 'undefined') Sound.unlock();
+    }
+    if (f) { this.fingers.delete(e.pointerId); this.refresh(); }
+  },
+  dpadDirs(x, y) {
+    const d = this.pos.dpad;
+    return this.dirsAt(x - d.x, y - d.y, d.r * 0.2);
+  },
+  onGame(x, y) {
+    const g = this.game;
+    return !!g && x >= g.x && x < g.x + g.w && y >= g.y && y < g.y + g.h;
+  },
+  releaseAll() {
+    this.fingers.clear();
+    this.refresh();
+  },
+  // what the fingers hold -> Input.touch (src/util.js reads it in poll)
+  refresh() {
+    const t = Object.create(null), before = (typeof Input !== 'undefined' && Input.touch) || {};
+    for (const f of this.fingers.values()) for (const b of f.btns) t[b] = true;
+    let fresh = false;
+    for (const b in t) if (!before[b] && !['up', 'down', 'left', 'right'].includes(b)) fresh = true;
+    if (typeof Input !== 'undefined') Input.touch = t;
+    if (fresh && navigator.vibrate) { try { navigator.vibrate(8); } catch (e) { /* no haptics */ } }
+    for (const b of [...this.MAIN, ...this.SMALL]) if (this.els[b]) this.els[b].classList.toggle('on', !!t[b]);
+    if (this.els.dpad) for (const i of this.els.dpad.children) i.classList.toggle('on', !!t[i.dataset.d]);
+  },
+  // the first tap: full screen, then landscape (where the browser allows them)
+  goFull() {
+    if (this.wentFull) return;
+    this.wentFull = true;
+    const el = document.documentElement, fs = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!fs || document.fullscreenElement || document.webkitFullscreenElement) return;
+    const lock = () => { try { return screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) { return null; } };
+    try { Promise.resolve(fs.call(el)).then(lock).catch(() => {}); } catch (e) { /* not allowed here */ }
+  },
+
+  // ---- tapping a menu line: pick it; tapping the picked line chooses it ----
+  menuTap(x, y) {
+    if (typeof Game === 'undefined' || Game.fade) return;
+    const g = this.game, gx = ((x - g.x) * VW) / g.w, gy = ((y - g.y) * VH) / g.h;
+    let menu = null;
+    if (Game.state === 'title' && Game.titleItems) {
+      menu = { n: Game.titleItems().length, y0: 73, step: 10, x0: VW / 2 - 50, x1: VW / 2 + 50, key: 'menuSel', go: 'start' };
+    } else if (Game.state === 'gameover') {
+      menu = { n: 2, y0: 126, step: 12, x0: VW / 2 - 50, x1: VW / 2 + 60, key: 'menuSel', go: 'jump' };
+    } else if (Game.state === 'play' && Game.paused && !Game.pauseAct) {
+      menu = { n: 3, y0: 90, step: 12, x0: VW / 2 - 52, x1: VW / 2 + 52, key: 'pauseSel', go: 'jump' };
+    }
+    if (!menu || gx < menu.x0 || gx > menu.x1) return;
+    const i = Math.floor((gy - menu.y0 + (menu.step - 7) / 2) / menu.step);
+    if (i < 0 || i >= menu.n) return;
+    Input.device = 'touch';
+    if (Game[menu.key] === i) { Input.tap[menu.go] = true; return; }
+    Game[menu.key] = i;
+    if (menu.key === 'pauseSel') Game.pauseSure = false;
+    Sound.sfx('select');
+  },
+};
+TouchPad.init();
 
 </script>
 <script>
@@ -5349,6 +5715,105 @@ const GATE_STYLES = ['stone', 'flower', 'sand', 'coral', 'iron', 'grand', 'secre
   const recolor = (parts, map) => parts.map((s) => normShape(s)).map((s) => (s && typeof s === 'object'
     ? Object.assign({}, s, { c: map[s.c] || s.c }, s.oc ? { oc: map[s.oc] || s.oc } : {}) : s));
   const GILD = { p: 'y', 'p+': 'Y', P: 'y-', 'P-': 'O-' };
+  // ---- Lumo, Kip's steed (ART.lumo below; the rules in src/foes.js) ----
+  // its colors by kind (green, red, blue, yellow: LUMO_KINDS): B body (B0
+  // base, B1 light, B2 shade, B3 outline), C belly, A ears / horns / tail tip,
+  // W wings. With the saddle, eyes and blush a kind uses at most 15 colors
+  // (one SNES sprite palette).
+  const LUMO_PAL = [
+    { B0: 'e', B1: 'e+', B2: 'E', B3: 'E-', C0: 'L', C1: 'l', A0: 'l', A1: 'e', W0: 'l', W1: 'e', W2: 'E' },
+    { B0: 'r', B1: 'r+', B2: 'R', B3: 'R-', C0: 'Y', C1: 'Y-', A0: 'o', A1: 'y', W0: 'o', W1: 'R', W2: 'y' },
+    { B0: 'u', B1: 'u+', B2: 'U', B3: 'U-', C0: 'a+', C1: 'a', A0: 'w', A1: 'a', W0: 'w', W1: 'a', W2: 'A' },
+    { B0: 'y', B1: 'y+', B2: 'y-', B3: 'O-', C0: 'w', C1: 'Y', A0: 'n', A1: 'N', W0: 'Y', W1: 'y', W2: 'O' },
+  ];
+  const lumoParts = (f, v, front) => {
+    const kind = (v || 0) % 4, full = (v || 0) >= 4, M = LUMO_PAL[kind];
+    const run = f === 3 || f === 9 ? 1 : f === 4 || f === 10 ? -1 : 0, walk = f === 1 ? 1 : f === 2 ? -1 : 0;
+    const jump = f === 5, open = f === 6, fly = f === 7 || f === 8, up = f === 7, hurt = f >= 9;
+    const b = walk ? -0.5 : run ? -0.8 : jump ? -1.2 : fly ? -1.4 : 0;
+    // a pointed leaf from (x0, y0) to its tip (x1, y1), w wide
+    const leaf = (x0, y0, x1, y1, w, c, oc) => {
+      const dx = x1 - x0, dy = y1 - y0, n = Math.hypot(dx, dy) || 1, nx = (-dy / n) * w, ny = (dx / n) * w;
+      return p([x0 - nx * 0.45, y0 - ny * 0.45, x0 + dx * 0.45 - nx, y0 + dy * 0.45 - ny, x1, y1, x0 + dx * 0.45 + nx, y0 + dy * 0.45 + ny, x0 + nx * 0.45, y0 + ny * 0.45], c, o(oc));
+    };
+    // a stubby leg from its hip at x (far legs darker, behind the body)
+    const leg = (x, far, fore) => {
+      let dx = 0, dy = 0;
+      if (run) { dx = (fore ? 2.8 : -2.8) * run * (far ? -1 : 1); dy = dx > 0 ? -1.6 : -0.3; }
+      else if (walk) dx = (fore ? 1.5 : -1.5) * walk * (far ? -1 : 1);
+      else if (jump) { dx = fore ? 2.2 : 1.6; dy = fore ? -2.8 : -2; }
+      else if (fly) { dx = (up ? -0.8 : 0.8) * (fore ? 1 : -1) - 0.6; dy = -0.4; }
+      const hy = 24.6 + b, fx = x + dx, fy = Math.min(30.7, 30.7 + dy + (fly || jump ? b : 0));
+      const c = far ? 'B2' : 'B0';
+      // (a hind leg: a round haunch over a short shin; a foreleg: a short stub)
+      const hip = fore ? [] : [e(x - 0.4, hy - 0.4, 3.2, 3.4, c, o('B3')), ...(far ? [] : [E(x - 1.4, hy - 1.6, 1.6, 1.4, 'B1', CS), E(x + 0.8, hy + 1.2, 2.4, 2, 'B2', CS)])];
+      return [...hip, l(x + (fore ? 0 : 0.6), hy + (fore ? 0 : 1.6), fx + (fore ? 0 : 0.4), fy - 1, fore ? 1.6 : 1.4, c, o('B3')),
+        e(fx + 0.9, fy, 2.4, 1.3, far ? 'B3' : 'B2', o('B3')), ...(far ? [] : [E(fx + 0.3, fy - 0.5, 1.4, 0.5, 'B0', C)])];
+    };
+    // the near wing: folded on the flank, or spread up / down
+    const wingPts = up
+      ? [11, 20.6 + b, 10, 15 + b, 8, 10 + b, 5, 6.4 + b, 3.4, 8.4 + b, 4.6, 10.4 + b, 2.4, 12 + b, 3.8, 14.2 + b, 2.2, 16.4 + b, 5.4, 19.8 + b, 8.6, 22 + b]
+      : fly
+        ? [11, 20.6 + b, 8, 18.8 + b, 3.4, 18.6 + b, 0.6, 20.8 + b, 2.6, 22.2 + b, 0.8, 24.2 + b, 3, 25 + b, 2.2, 27 + b, 5.6, 25.6 + b, 8.6, 23.2 + b]
+        : [12.6, 20.4 + b, 10, 19.4 + b, 6.6, 19.8 + b, 5.6, 21.4 + b, 7.6, 22.8 + b, 11.4, 22.4 + b];
+    // (one vein from the root to the tip; the folded wing has a shaded lower half)
+    const vein = up ? [10, 20 + b, 5.2, 8.4 + b] : fly ? [9.8, 21.2 + b, 2.4, 21.8 + b] : [11.6, 21 + b, 6.8, 20.8 + b];
+    const wingShape = kind === 2 && !fly ? wingPts.map((q, i) => (i % 2 ? q : q - 0.8)) : wingPts;
+    const wing = [p(wingShape, 'W0', o('B3')), ...(fly ? [E(up ? 6.4 : 4.6, up ? 15.6 + b : 24 + b, up ? 3.4 : 4.4, up ? 5 : 2, 'W1', CS)] : [P(wingShape.map((q, i) => (i % 2 ? q + 1.6 : q + 0.8)), 'W1', CS)]),
+      L(vein[0], vein[1], vein[2], vein[3], 0.4, 'W2', C)];
+    const farWing = fly ? [p(up ? [13.4, 19.6 + b, 13, 14 + b, 12.2, 8.4 + b, 10, 9.4 + b, 10.2, 15 + b, 11.6, 20.4 + b] : [12.6, 20 + b, 9.6, 17.6 + b, 6, 17 + b, 5.2, 19.2 + b, 9.4, 21.4 + b], 'W1', o('B3'))] : [];
+    // the body, saddle, near wing and legs: the near side
+    const near = [
+      ...ball(14.6, 22 + b, 8, 5, 'B0', 'B1', 'B2', 'B3'),
+      E(17.6, 25.8 + b, 5.4, 1.9, 'C0', C), E(18.4, 26.8 + b, 4.2, 0.9, 'C1', C),
+      ...(fly ? [] : wing),
+      '|',
+      q(9.4, 16.6 + b, 9.6, 2.8, 1.4, 'b', o('k')), Q(9.8, 16.8 + b, 8.8, 0.9, 0.5, 'b+', C), Q(9.6, 18.6 + b, 9.2, 0.8, 0, 'B', C),
+      e(9.6, 17 + b, 1.3, 1.7, 'b', o('k')), E(9.3, 16.4 + b, 0.5, 0.7, 'b+', C), e(18.8, 16.8 + b, 1.2, 1.7, 'b', o('k')), E(18.5, 16.2 + b, 0.5, 0.7, 'b+', C),
+      ...(fly ? wing : []),
+      '|',
+      ...leg(11, false, false), ...leg(19.8, false, true),
+    ];
+    if (front) return recolor(near, M);
+    // the tail and its tip
+    const tail = [l(7.4, 23.6 + b, 3.6, 21.6 + b, 2.3, 'B0', o('B3', { r1: 1.5 })), l(3.6, 21.6 + b, 2.8, 18.6 + b, 1.5, 'B0', o('B3', { r1: 1 })), E(4.4, 23.2 + b, 2.6, 0.8, 'B2', C)];
+    const tip = [
+      [leaf(2.8, 18.8 + b, 1.4, 13.6 + b, 1.7, 'A0', 'B3'), L(2.6, 18.2 + b, 1.7, 14.8 + b, 0.3, 'A1', C)],
+      [p([3.6, 19 + b, 1.2, 17.8 + b, 0.6, 14.8 + b, 2.2, 16 + b, 2.6, 12.8 + b, 4, 15.6 + b, 4.4, 17.6 + b], 'A0', o('B3')), E(2.6, 17.4 + b, 0.9, 1.4, 'A1', C)],
+      [leaf(2.8, 19 + b, 0.6, 14.4 + b, 1.4, 'A0', 'A1'), leaf(3.2, 18.8 + b, 3.6, 13.8 + b, 1.2, 'A0', 'A1')],
+      [e(2.6, 17.6 + b, 2.2, 2.2, 'A0', o('B3')), E(2, 16.8 + b, 1, 0.8, 'w', CS), E(3.2, 18.6 + b, 1.6, 1, 'A1', CS)],
+    ][kind];
+    // ears or horns (behind the head), laid back when it runs or is hurt
+    const bk = hurt ? 2.6 : run ? 1.6 : 0;
+    const ears = [
+      [leaf(21.6, 9.6 + b, 18.4 - bk, 2.6 + b + bk * 0.7, 2, 'A1', 'B3'), leaf(23.6, 8.8 + b, 23.4 - bk * 1.2, 1.4 + b + bk * 0.8, 2.2, 'A0', 'B3'), L(23.6, 8.4 + b, 23.4 - bk * 1.2, 2.8 + b + bk * 0.7, 0.3, 'A1', C)],
+      [p([21.2, 9.8 + b, 18.8 - bk, 5.8 + b, 19.8 - bk, 5.6 + b, 18.6 - bk, 2 + b, 21.8, 5.2 + b, 22.6, 8.8 + b], 'B2', o('B3')),
+        p([23, 9.2 + b, 21.8 - bk, 4.8 + b, 23 - bk, 5 + b, 22.8 - bk, 0.6 + b, 25.6, 4.6 + b, 25.2, 8.6 + b], 'A0', o('B3')), E(23.6, 4.6 + b, 0.9, 2, 'A1', C)],
+      [leaf(21.4, 9.6 + b, 16.6 - bk, 1.4 + b + bk * 0.4, 2, 'A1', 'B3'), leaf(23.4, 8.8 + b, 21 - bk, 0.4 + b + bk * 0.5, 2.2, 'A0', 'B3'), L(23.2, 8.2 + b, 21.4 - bk, 2 + b + bk * 0.4, 0.3, 'A1', C)],
+      [l(21.6, 9.4 + b, 20.4, 5.6 + b, 1.5, 'A1', o('B3', { r1: 1 })), l(24, 8.4 + b, 23.8, 4.2 + b, 1.7, 'A0', o('B3', { r1: 1.1 })), E(23.4, 5, 0.6, 1, 'w', CS)],
+    ][kind];
+    // the snout: closed (a smile), open (tongue out) or cheeks full
+    const snout = open
+      ? [e(28.4, 13.8 + b, 3.6, 2.2, 'B0', o('B3')), E(27.4, 13 + b, 2.2, 0.8, 'B1', CS), p([24.8, 15.6 + b, 31.4, 15 + b, 30.6, 18.6 + b, 26, 18.6 + b], 'B3'),
+        e(27.8, 19.2 + b, 3.2, 1.5, 'B0', o('B3')), E(27.8, 20.2 + b, 2.8, 0.6, 'C0', C), E(28.8, 17.4 + b, 1.6, 0.9, 'm', C)]
+      : [e(28.2, 15 + b, 3.6, 2.7, 'B0', o('B3')), E(27.2, 13.8 + b, 2.2, 0.9, 'B1', CS), E(28.2, 17.2 + b, 3.6, 1.2, 'C0', C),
+        L(25.4, 16.6 + b, 28, 17.4 + b, 0.35, 'B3'), L(28, 17.4 + b, 30.8, 16.2 + b, 0.35, 'B3')];
+    const cheek = full ? [e(25.6, 17 + b, 3.2, 2.6, 'B0', o('B3')), E(24.6, 16 + b, 1.6, 1, 'B1', CS), E(26.4, 18.2 + b, 2.4, 1, 'B2', CS)] : [];
+    const eye = hurt
+      ? [L(24.4, 10.4 + b, 26.8, 11.8 + b, 0.5, 'k'), L(26.8, 11.8 + b, 24.6, 13.2 + b, 0.5, 'k')]
+      : [e(25.4, 11.6 + b, 1.85, 2.35, 'w', o('k')), E(26.1, 12 + b, 1.15, 1.6, 'k', C), E(25.6, 10.8 + b, 0.55, 0.7, 'w', C), E(26.6, 13.2 + b, 0.3, 0.3, 'w', C)];
+    return recolor([
+      ...farWing, ...tail, ...tip, ...leg(9, true, false), ...leg(17.8, true, true),
+      '|', ...ears,
+      '|',
+      l(19.8, 21 + b, 22.6, 15.6 + b, 3.4, 'B0', o('B3')), E(23.6, 19.4 + b, 1.4, 2.4, 'C0', C),
+      ...ball(24, 12.6 + b, 5.6, 5.2, 'B0', 'B1', 'B2', 'B3'), E(22.6, 15.2 + b, 1.5, 0.9, 'm', C),
+      '|',
+      ...snout, E(30.4, 14 + b - (open ? 1.2 : 0), 0.45, 0.4, 'B3'), ...cheek, ...eye,
+      '|',
+      ...near,
+    ], M);
+  };
   // a shape at half its size (for the little ones of a brood)
   const scaleHalf = (n) => {
     n = Object.assign({}, n);
@@ -5424,30 +5889,35 @@ const GATE_STYLES = ['stone', 'flower', 'sand', 'coral', 'iron', 'grand', 'secre
       ];
       return f === 2 ? xformAll(shape, 0.6, 8, 8) : shape;
     },
-    // Lumo (24x24, facing right): a leaf chameleon with a blue saddle, a leafy
-    // crest, a curled tail and a turret eye; f 0-1 walking, f 2 tongue out
-    // (mouth open), f 3 fluttering (legs paddling); v 1 = cheeks full
-    lumo: (f, v) => {
-      const step = f === 1 ? 1.2 : 0, fl = f === 3;
-      const legs = fl
-        ? [l(8, 18, 5, 22.4, 1.3, 'e', o('E-')), l(15, 18, 18.6, 22.4, 1.3, 'e', o('E-')), e(4.6, 22.6, 1.8, 1.2, 'E', o('E-')), e(19, 22.6, 1.8, 1.2, 'E', o('E-'))]
-        : [l(8, 18, 7 - step, 21.4, 1.4, 'e', o('E-')), l(15, 18, 16 + step, 21.4, 1.4, 'e', o('E-')), ...foot(7 - step, 22.3, 2.4, 1.4, 'E', 'E-'), ...foot(16.4 + step, 22.3, 2.4, 1.4, 'E', 'E-')];
-      return [
-        l(4.4, 15.4, 1.4, 12.4, 1.3, 'e', o('E-')), e(2, 10.2, 1.9, 1.9, 'e', o('E-')), E(2, 10.2, 0.8, 0.8, 'E'),
-        ...legs,
-        '|',
-        ...ball(11, 15.4, 8.6, 5.4, 'e', 'e+', 'E', 'E-'), E(11.4, 18.8, 6.2, 1.6, 'L', C),
-        ...[7, 10.4, 14].map((x) => L(x, 12.6, x + 0.8, 15, 0.45, 'l', C)),
-        ...[[4.6, 11.4], [7.6, 10.2], [15.6, 10.4]].map(([x, y]) => p([x - 1.6, y + 1.2, x, y - 2.2, x + 1.6, y + 1.2], 'l', o('E'))),
-        q(7.6, 8.8, 7.6, 3.2, 1.2, 'u', o('U-')), R(7.6, 8.8, 7.6, 1, 'u+', C), E(11.4, 12.4, 1.2, 0.6, 'y'),
-        '|',
-        e(19.4, 11.6, 4.6, 4, 'e', o('E-')), E(18.6, 10, 2.8, 1.3, 'e+', CS),
-        p([16.4, 9.2, 18, 5.4, 20.8, 8.2], 'l', o('E')),
-        ...(f === 2 ? [p([18, 12.6, 23.8, 11, 23.8, 15.6, 18.6, 14.4], 'k'), E(22, 13.6, 1.6, 0.9, 'm')]
-          : v ? [e(20.6, 14, 4, 2.6, 'e+', o('E-')), L(17.6, 13.2, 23.4, 12.8, 0.4, 'E-')]
-            : [L(17.4, 13.4, 23.4, 12.8, 0.45, 'E-')]),
-        e(19.6, 9.6, 2.3, 2.3, 'e', o('E-')), e(20.2, 9.4, 1.25, 1.25, 'w', o('k')), E(20.6, 9.4, 0.55, 0.7, 'k'),
+    // Lumo (32x32, facing right, feet on the bottom row): Kip's companion steed,
+    // a round little dragon pup with a big head, a short soft snout, a brown
+    // leather saddle, folded wings and a curled tail. Four kinds (v % 4, the
+    // order of LUMO_KINDS in src/foes.js), each in its own colors with its own
+    // ears, wings and tail tip:
+    //   0 green   leaf ears, leaf wings, a leaf at the tail
+    //   1 red     flame-curl ears, ember wings, a flame at the tail
+    //   2 blue    long feather ears, big feather wings, a feather tuft
+    //   3 yellow  stubby round horns, petal wings, a club tail
+    // v >= 4: cheeks full (something in its mouth). Frames: 0 standing, 1-2
+    // walking, 3-4 running, 5 jumping, 6 tongue out (mouth open), 7-8 flying
+    // (wings up, wings down), 9-10 hurt and running off (eyes shut tight).
+    // lumoFront is its near side only (body, saddle, near wing and legs): with
+    // Kip in the saddle it is drawn over him, so he sits in it (src/foes.js).
+    lumo: (f, v) => lumoParts(f, v, false),
+    lumoFront: (f, v) => lumoParts(f, v, true),
+    // a Lumo egg (16x16): white with spots in the colors of its kind (v);
+    // f 1-2 wobbling, f 3 cracking open
+    lumoEgg: (f, v) => {
+      const M = LUMO_PAL[(v || 0) % 4];
+      const a = f === 1 ? -0.22 : f === 2 ? 0.22 : 0;
+      const shape = [
+        e(8, 9.4, 5.6, 6.4, 'w', o('g')), E(6.4, 6.6, 2.4, 2.6, 'w', CS), E(10, 12.2, 4.6, 3.6, 'G', CS),
+        E(9.6, 5.6, 1.6, 1.3, M.B0, C), E(5.2, 10.6, 1.7, 1.5, M.B0, C), E(11.4, 9.8, 1.3, 1.6, M.B0, C), E(8, 14, 1.8, 1, M.B0, C),
+        E(10, 6, 0.8, 0.6, M.B2, C), E(5.6, 11.2, 0.8, 0.7, M.B2, C), E(11.8, 10.4, 0.6, 0.8, M.B2, C),
+        E(5.6, 6, 1, 1.3, 'w', C),
+        ...(f === 3 ? [L(2.6, 9, 5, 7.4, 0.4, 'g'), L(5, 7.4, 7, 9.4, 0.4, 'g'), L(7, 9.4, 9.4, 7.2, 0.4, 'g'), L(9.4, 7.2, 11.4, 9.2, 0.4, 'g'), L(11.4, 9.2, 13.4, 7.8, 0.4, 'g')] : []),
       ];
+      return a ? xformAll(shape, a, 8, 15) : shape;
     },
     // the tip of Lumo's tongue (8x8)
     tongueTip: () => [e(4, 4.4, 3.2, 2.6, 'm', o('M-')), E(3.2, 3.6, 1.2, 0.7, 'm+')],
@@ -7837,6 +8307,9 @@ const T = {
   FENCE: 37, FLIP: 38, BELL: 39, RED: 40, REDOFF: 41, BLUE: 42, BLUEOFF: 43, PALE: 44,
   SHRINE: 45, SHRINEOFF: 46,
 };
+// crumbling blocks (Level.crumble): frames from the first step to the fall, the
+// last frames of it with the hard shake, and frames until the block grows back
+const CRUMBLE_T = 72, CRUMBLE_WARN = 24, CRUMBLE_REGROW = 300;
 const SOLID = [];
 for (const id of [T.GROUND, T.CRATE, T.QBLOCK, T.USED, T.HARD, T.TTL, T.TTR, T.TL, T.TR, T.SPIKE, T.BOUNCE, T.CANT, T.CANB, T.WALL,
   T.CRUMBLE, T.CONVR, T.CONVL, T.ICE, T.QUAKE, T.LOCK, T.BELL, T.RED, T.BLUE, T.PALE, T.SHRINE]) SOLID[id] = true;
@@ -8323,10 +8796,13 @@ class Level {
   }
 
   // A crumbling block starts to shake when stood on, then falls away (and grows back later).
+  // It holds CRUMBLE_T frames from the first step (shaking harder in the last
+  // CRUMBLE_WARN) and grows back CRUMBLE_REGROW frames after it fell: a person
+  // lands on a single crumbling post, looks and jumps on with time to spare.
   crumble(tx, ty) {
     if (this.get(tx, ty) !== T.CRUMBLE) return;
     const i = ty * this.w + tx;
-    if (!this.crumbles.has(i)) { this.crumbles.set(i, 28); Sound.sfxAt('crumble', tx * TILE + 8); }
+    if (!this.crumbles.has(i)) { this.crumbles.set(i, CRUMBLE_T); Sound.sfxAt('crumble', tx * TILE + 8); }
   }
 
   meltIce(tx, ty) {
@@ -8506,6 +8982,12 @@ class Level {
         // the suits of later worlds (SUIT_ITEMS): a small Kip gets a Sunfruit first
         case 'fins': case 'frostgem': case 'stone': case 'mallet': case 'burrow':
           g.spawnItem(tx, ty, small ? 'sun' : c); break;
+        // a Lumo egg (src/course.js LUMO_EGGS, src/foes.js LumoEgg); one in a
+        // hidden block is a secret of the completion tracker
+        case 'egg:green': case 'egg:red': case 'egg:blue': case 'egg:yellow':
+          g.add(new LumoEgg(g, tx, ty, c.slice(4)));
+          if (id === T.HIDDEN && g.noteFind) g.noteFind('egg');
+          break;
       }
       g.bumpAbove(tx, ty);
       return true;
@@ -8599,7 +9081,7 @@ class Level {
       this.crumbles.delete(i);
       this.tiles[i] = T.EMPTY;
       this.game.crumbleFx(i % this.w, Math.floor(i / this.w));
-      this.regrow.push({ i, t: 420 });
+      this.regrow.push({ i, t: CRUMBLE_REGROW });
     }
     for (const r of this.regrow) {
       if (--r.t > 0) continue;
@@ -8707,7 +9189,7 @@ class Level {
         }
         let ox = 0;
         const oy = bumpOf.get(i) || 0;
-        if (id === T.CRUMBLE && this.crumbles.has(i)) ox = frame % 4 < 2 ? -1 : 1;
+        if (id === T.CRUMBLE && this.crumbles.has(i)) ox = this.crumbles.get(i) <= CRUMBLE_WARN ? (frame % 2 ? -2 : 2) : frame % 4 < 2 ? -1 : 1;
         ctx.drawImage(img, x * TILE - camX + ox, y * TILE - camY + oy);
       }
     }
@@ -8915,7 +9397,7 @@ const LEVELS = {
         w: 212, theme: 'meadow', music: 'meadow',
         // a teaching course: every pit is at most 3 tiles (a walking jump), no log is
         // taller than 3 tiles, and signs explain running and long jumps
-        signs: [{ x: 5, y: 7, text: 'X RUN  Z JUMP' }, { x: 40, y: 3, text: 'HOLD X: LONG JUMP' }],
+        signs: [{ x: 5, y: 7, text: '{run} RUN  {jump} JUMP' }, { x: 40, y: 3, text: 'HOLD {run}: LONG JUMP' }],
         build(b) {
           b.ground(0, 52);
           b.ent(3, 11, '@');
@@ -9652,14 +10134,15 @@ function buildEscapeRun(b) {
 // Buttons are SNES pad names. Browser keys: arrows / WASD = d-pad, Q = L, E = R,
 // jump (Z, Space, K) = B, run (X, Shift, J) = Y. A gamepad uses the same layout.
 // A code is accepted when its last button completes the sequence; a wrong button
-// restarts the matching (it can be the first button of a new try).
+// restarts the matching (it can be the first button of a new try). msg: the
+// confirmation shown on the title screen (default: the name + ' ON').
 
 const CODES = [
   { id: 'levelselect', name: 'LEVEL SELECT', seq: ['l', 'r', 'l', 'r', 'up', 'down', 'up', 'down', 'y', 'b'],
     what: 'The title screen gets a course list: pick any course of any world, secret courses included.' },
   { id: 'fullsatchel', name: 'FULL SATCHEL', seq: ['r', 'r', 'down', 'down', 'l', 'l', 'up', 'up', 'b'],
     what: 'The satchel is filled with 36 items: every power-up and suit, clovers, Swallow Horns, Tailwind Plumes, the Gondola Bell and the map items. While the code is on, items never run out: wearing, using or dropping one leaves it in the satchel (only DROP in the map satchel throws one away).' },
-  { id: 'lives99', name: '99 LIVES', seq: ['down', 'up', 'down', 'up', 'l', 'l', 'r', 'r', 'y'],
+  { id: 'lives99', name: '99 LIVES', msg: '99 LIVES!', seq: ['down', 'up', 'down', 'up', 'l', 'l', 'r', 'r', 'y'],
     what: 'Start with 99 lives.' },
   { id: 'allworlds', name: 'ALL WORLDS OPEN', seq: ['up', 'right', 'down', 'left', 'up', 'right', 'down', 'left', 'b'],
     what: 'Every world map is open, so you can travel to any world from the world select.' },
@@ -9681,6 +10164,30 @@ const FULL_SATCHEL = ['sun', 'spark', 'gale', 'comet', 'clover', 'horn', 'sun', 
   'gale', 'comet', 'clover', 'horn', 'sun', 'spark', 'gale', 'plume',
   'fins', 'frostgem', 'stone', 'mallet', 'burrow', 'bell', 'cracker', 'flute', 'mist', 'mooring',
   'clover', 'horn', 'plume', 'comet', 'fins', 'frostgem', 'stone', 'mallet', 'burrow', 'sun'];
+
+// Codes of the browser and Windows versions only (the Super NES ROM has no such
+// feature): snes/tools/export.js reads CODES, not this table. Same rules as CODES.
+const BROWSER_CODES = [
+  { id: 'itempicker', name: 'ITEM PICKER', seq: ['up', 'up', 'down', 'down', 'l', 'r', 'l', 'r', 'b'],
+    what: 'In the satchel on the world map, Select (C on a keyboard, View on an Xbox pad) opens a list of every item kind: power-ups, suits, Comet Shard, Lucky Clover, Swallow Horn, Tailwind Plume, Gondola Bell and the map items. The chosen one goes into the satchel slot under the cursor (an empty slot adds it).' },
+];
+// every code the browser game accepts on its title screen
+const ALL_CODES = CODES.concat(BROWSER_CODES);
+
+// The buttons of a code in three notations (docs: tools/secrets_md.js, tools/manual.js,
+// README): Super NES pad names; an Xbox pad by the standard mapping Input.poll reads
+// (src/util.js: A = button 0 jump (B, 1, and Y, 3, work too), X = 2 run, LB / RB = 4 / 5,
+// View = 8 select, Menu = 9 start, the D-pad or the left stick); the keyboard keys of
+// Input.KEYMAP (arrows or WASD, Z = jump, X = run, Q / E, C = select, Enter = start).
+const CODE_NOTATION = {
+  snes: { up: 'Up', down: 'Down', left: 'Left', right: 'Right', l: 'L', r: 'R', b: 'B', y: 'Y', a: 'A', x: 'X', start: 'Start', select: 'Select' },
+  xbox: { up: 'Up', down: 'Down', left: 'Left', right: 'Right', l: 'LB', r: 'RB', b: 'A', y: 'X', a: 'B', x: 'Y', start: 'Menu', select: 'View' },
+  key: { up: 'Up', down: 'Down', left: 'Left', right: 'Right', l: 'Q', r: 'E', b: 'Z', y: 'X', a: 'Z', x: 'V', start: 'Enter', select: 'C' },
+};
+// a code's buttons as text: codeText(code.seq, 'xbox') -> 'Up Up Down Down LB RB LB RB A'
+function codeText(seq, style = 'snes') {
+  return seq.map((b) => CODE_NOTATION[style][b] || b).join(' ');
+}
 
 </script>
 <script>
@@ -9945,7 +10452,7 @@ const CHUNKS = {
     b.put(x + 12, gy - 2, 'ooo');
     b.put(x + 12, gy - 3, 'BBB');
     C.signs = C.signs || [];
-    C.signs.push({ x: x + 1, y: gy - 8, text: 'BIG KIP: V TWIRL BREAKS CRATES' });
+    C.signs.push({ x: x + 1, y: gy - 8, text: 'BIG KIP: {twirl} TWIRL BREAKS CRATES' });
     return 22;
   },
   // MECHANICS (each beside the way on; the floor stays a plain run)
@@ -10719,7 +11226,7 @@ Object.assign(CHUNKS, {
 
   // ---- switches (SwapSwitch in src/entities.js, AreaBuilder.switchKind) ----
   // blue: a switch crate by the way, then a band of plain crates over it:
-  // pressed, the crates turn into coins for twelve seconds (and coins into crates)
+  // pressed, the crates turn into coins for twenty seconds (and coins into crates)
   switchBlue(C, x) {
     const gy = C.gy;
     C.gnd(x, x + 15);
@@ -11097,6 +11604,9 @@ function heavenRoom(C, b, tag) {
   const w = b.w, gy = C.gy;
   b.ground(0, 8);
   b.put(3, gy - 4, 'ooo');
+  // a Lumo egg in a hidden block over the first cloud, next to the coins (LUMO_EGGS)
+  const egg = LUMO_EGGS[C.key];
+  if (egg && egg[0] === 'heaven') b.set(7, gy - 4, EGG_HIDDEN[egg[1]]);
   let x = 9, n = 0, gemDone = C.R.gems.b !== 'heaven';
   while (x < w - 20) {
     const gap = C.ri(2, C.d > 0.5 ? 4 : 3), len = C.ri(4, 7), top = gy - C.ri(0, 3);
@@ -11117,6 +11627,9 @@ function heavenRoom(C, b, tag) {
   }
   b.ground(x + 2, w - 1);
   b.put(x + 3, gy - 4, 'oooo');
+  // the Lumo nest of the Secret Zone: four hidden egg blocks, one of each kind,
+  // over the last cloud before the log
+  if (egg && egg[0] === 'nest') LUMO_KINDS_ORDER.forEach((k, i) => b.set(Math.min(x + 8, w - 12) + i, gy - 4, EGG_HIDDEN[k]));
   b.tube(w - 7, gy - 2, tag);
 }
 
@@ -11737,6 +12250,11 @@ Object.assign(SIGS, {
       C.coins(x + 4, gy - 9, 1);
       C.b.col(x + 6, gy - 10, 'ooo');
       C.foe(x + 14);
+      // TEACHING: the high bounce needs the jump button held as Kip lands on a
+      // spring (Player.update: 6.3 held, 4.3 not); every later spring of the
+      // course over a pit needs it (the 'every required jump is a plain one' test)
+      C.signs = C.signs || [];
+      C.signs.push({ x: x - 5, y: gy - 5, text: 'HOLD {jump} ON A SPRING: BOUNCE HIGH' });
       return 17;
     }
     if (ph === 1) {
@@ -11751,11 +12269,13 @@ Object.assign(SIGS, {
       return 19;
     }
     if (ph === 2) {
-      // a spring on a post in the pit, a flyer over it
+      // springs on a post in the pit, a flyer over it (three springs wide: a
+      // landing without the jump held gives a low bounce onto the next spring,
+      // a second chance to hold it, not a fall into the pit)
       C.gnd(x, x + 3);
       C.pitFloor(x + 4, x + 17);
-      C.b.rect(x + 8, gy - 1, x + 8, C.h - 1, 'X');
-      N(x + 8, gy - 2);
+      C.b.rect(x + 8, gy - 1, x + 10, C.h - 1, 'X');
+      N(x + 8, gy - 2); N(x + 9, gy - 2); N(x + 10, gy - 2);
       C.gnd(x + 14, x + 17, gy - 7);
       C.gnd(x + 18, x + 21);
       C.flyer(x + 11, gy - 10);
@@ -11802,6 +12322,10 @@ Object.assign(SIGS, {
       gun(x + 14, 0 + 1);
       C.b.set(x + 15, gy - 5, 'c'); C.b.set(x + 15, gy - 4, 'd');
       C.b.set(x + 14, gy - 5, 'X');
+      // a step block before the tower: its top (5 tiles) is the very peak of a
+      // full-speed run jump (80.4 px: no slack), from the step it is 2 tiles up
+      // (the guns' shots fly under the step)
+      C.b.set(x + 11, gy - 3, 'X');
       C.foe(x + 6); C.foe(x + 10, C.pick(C.kit.tough || C.kit.walk));
       C.flyer(x + 8, gy - 7);
       return 22;
@@ -12575,6 +13099,30 @@ function gemCurtain(C, x) {
   if (top - 4 >= 1) C.b.rect(x, 0, x + 1, top - 4, 'X');
 }
 
+// Lumo eggs (src/foes.js LumoEgg; the steed itself: Lumo). The courses that
+// hold one, and how: 'block' = the first prize block of the course is an egg
+// block in plain sight (placeRoster); 'heaven' = a hidden egg block over the
+// first cloud of its coin heaven, a secret (heavenRoom); 'nest' = the Lumo nest
+// of the Secret Zone: four hidden egg blocks, one of each kind, over the last
+// cloud of its coin heaven. Green eggs come in Worlds 1-2, yellow in 3-4, red
+// in 5-6 and blue (only hidden) in 7-9.
+const LUMO_EGGS = {
+  '1-2': ['block', 'green'], '1-6': ['block', 'green'], '2-2': ['block', 'green'], '2-6': ['block', 'green'],
+  '3-2': ['block', 'yellow'], '3-6': ['block', 'yellow'], '4-2': ['block', 'yellow'], '4-6': ['block', 'yellow'],
+  '6-2': ['block', 'red'], '6-6': ['block', 'red'], '5-2': ['heaven', 'red'], '6-4': ['heaven', 'red'],
+  '7-4': ['heaven', 'blue'], '8-4': ['heaven', 'blue'], '9-4': ['heaven', 'blue'],
+  '10-4': ['nest'],
+};
+// the kinds in their art order (src/cast.js lumoParts; LUMO_KINDS in src/foes.js)
+const LUMO_KINDS_ORDER = ['green', 'red', 'blue', 'yellow'];
+// egg blocks in the maps: a prize block anyone sees, and a hidden block
+const EGG_BLOCK = { green: 'Γ', red: 'Δ', blue: 'Θ', yellow: 'Λ' };
+const EGG_HIDDEN = { green: 'Ξ', red: 'Π', blue: 'Σ', yellow: 'Φ' };
+for (const k of LUMO_KINDS_ORDER) {
+  CHAR_TILE[EGG_BLOCK[k]] = T.QBLOCK; CHAR_TILE[EGG_HIDDEN[k]] = T.HIDDEN;
+  CHAR_CONTENT[EGG_BLOCK[k]] = CHAR_CONTENT[EGG_HIDDEN[k]] = 'egg:' + k;
+}
+
 // Bestiary kinds that need a particular spot, put in after a course is built
 // (no random numbers: the layout stays the same). They look for their spot in
 // the finished rows, away from the start and the goal:
@@ -12582,7 +13130,8 @@ function gemCurtain(C, x) {
 //   a lone block in the air (6, 9); lunger: in a lava pool (9, castles);
 //   railfuzz: circling a prize block (6, 7); shadering / train: in open air
 //   (8, the Secret Zone); wingback: a ride over an airship gap (7, 9); the sea
-//   kinds under water (5); a Lumo at the start of a few courses (2-9); the Boot
+//   kinds under water (5); a Lumo egg in the first prize block of a few
+//   courses (LUMO_EGGS, the others hide in coin heavens: heavenRoom); the Boot
 //   Steed once, in 3-2, between two spike floors.
 function placeRoster(C, R, w) {
   const b = C.b, rows = b.rows, gy = C.gy, h = C.h, W = C.world, n = parseInt(C.key.split('-')[1], 10) || 0;
@@ -12636,8 +13185,11 @@ function placeRoster(C, R, w) {
     const gap = (x, y) => y === gy - 2 && !SOLIDISH(at(x, gy)) && !SOLIDISH(at(x + 1, gy)) && !SOLIDISH(at(x + 2, gy)) && !SOLIDISH(at(x + 3, gy)) && SOLIDISH(at(x - 1, gy)) && [0, 1, 2].every((d) => open(x + d, y));
     put(find(gap, Math.floor(w * 0.3)), 'wingback', { dir: 1, speed: 0.8 });
   }
-  if (W >= 2 && W <= 9 && !R.airship && !R.castle && !R.fort && (n === 2 || n === 6)) {
-    if (open(6, gy - 1) && at(6, gy) === '#') { b.foe(6, gy - 1, 'lumo'); used.add(6); }
+  if (LUMO_EGGS[C.key] && LUMO_EGGS[C.key][0] === 'block' && !R.airship && !R.castle && !R.fort) {
+    // a Lumo egg (a Lumo no longer stands about at the start of courses 2 and
+    // 6): the first prize block of the course holds it, in plain sight
+    const q = find((x, y) => at(x, y) === '?', 1);
+    if (q) b.set(q[0], q[1], EGG_BLOCK[LUMO_EGGS[C.key][1]]);
   }
   if (C.key === '3-2') {
     // the Boot Steed on a flat stretch, a spike floor on each side
@@ -13337,6 +13889,8 @@ function courseCoins(key) {
 //         'unlock' |
 //         'coin-heaven' | 'minigame' | 'sound-test' (the hidden sound test: its code)
 //         | 'mist-cloud' (a Mist Puff hidden in a course: src/mapfeat.js MIST_CLOUDS)
+//         | 'lumo-egg' (a Lumo egg in a hidden block: src/course.js LUMO_EGGS; the
+//         eggs in plain prize blocks are not secrets)
 //   extra: true = a map extra (the minigames): not needed for 100%
 //   course: the course key (or hut / map key) where the secret is
 //   hint: a short in-game style hint; how: exactly what to do
@@ -13463,7 +14017,8 @@ function listItems(keys) {
   return n.length > 1 ? n.slice(0, -1).join(', ') + ' or ' + n[n.length - 1] : n.join('');
 }
 // The finds inside the courses of world w (the Secret Zone is world
-// WORLDS.length + 1): coin heavens, hidden power-ups and Quake Blocks.
+// WORLDS.length + 1): coin heavens, hidden power-ups, Quake Blocks and hidden
+// Lumo eggs.
 function courseFinds(w, out) {
   // ---- coin heavens (src/course.js heavenIn: LEVELS[k].heaven) ----
   for (const key of Object.keys(LEVELS).filter((k) => parseInt(k, 10) === w && LEVELS[k].heaven)) {
@@ -13480,6 +14035,19 @@ function courseFinds(w, out) {
         'Climb the vine above the clouds into the coin heaven: cloud islands with coin rows and coin blocks drift past while the screen moves on its own' +
         (gem ? ', and a star gem waits on a high cloud over a gap' : '') +
         '. The log at the far end brings Kip back down, further along the course.',
+    });
+  }
+  // ---- Lumo eggs in hidden blocks of coin heavens (src/course.js LUMO_EGGS, heavenRoom) ----
+  for (const key of Object.keys(LEVELS).filter((k) => parseInt(k, 10) === w && typeof LUMO_EGGS !== 'undefined' && LUMO_EGGS[k] && LUMO_EGGS[k][0] !== 'block')) {
+    const egg = LUMO_EGGS[key], nest = egg[0] === 'nest', heavenAt = { x: (LEVELS[key].heaven || {}).vine || 0, w: LEVELS[key].areas.main.w };
+    out.push({
+      world: w, kind: 'lumo-egg', name: nest ? 'LUMO NEST' : egg[1].toUpperCase() + ' LUMO', course: key,
+      hint: nest ? 'FOUR EGGS SLEEP ABOVE THE LAST CLOUD.' : 'THE FIRST CLOUD HIDES MORE THAN COINS.',
+      how: `In ${courseName(key)}, ${wayThrough(heavenAt)}, climb to the coin heaven (its vine grows from a brick). ` + (nest
+        ? 'On the last cloud, past the four coins before the log, four hidden blocks hang in a row four tiles over the cloud. ' +
+          'Each one gives a Lumo egg: green, red, blue and yellow. Kip rides one of them; the others wait on the cloud.'
+        : `On the first cloud, jump under the empty air just right of the three coins (four tiles over the cloud): a hidden block gives a ${egg[1]} Lumo egg. ` +
+          `It hatches into a ${egg[1]} Lumo: drop onto it to ride.`),
     });
   }
   // ---- hidden power-ups and Quake Blocks ----
@@ -13742,29 +14310,30 @@ const HUT_RUMORS = [
 // Completion tracker: what there is to find in each course, each world and the
 // whole game, from the SECRETS table and the course data. Map extras (entries
 // with extra: true, the minigames) and the unlocks never count.
-//   save.found[course] = { power, quake, vault, heaven, nook, horn, bell: 1 }:
+//   save.found[course] = { power, quake, vault, heaven, nook, horn, bell, egg: 1 }:
 //   finds of a course (Game.noteFind), kept when the course is finished.
 // Per course: the clear, its star gems, and the secrets that live there:
 //   exit (secret exit or locked door), power (hidden power-up), quake (Quake
 //   Block), vault (treasure room), heaven (coin heaven), horn (Swallow Horn),
 //   bell (Gondola Bell), omen (the Gold Gondola called at its goal), hut (all
 //   gems: the hidden hut appears), mist (the Mist Puff of the world, src/mapfeat.js
-//   MIST_CLOUDS: kept in save.found at once). Per world: its courses, plus its hidden huts
+//   MIST_CLOUDS: kept in save.found at once), egg (a Lumo egg in a hidden block:
+//   LUMO_EGGS). Per world: its courses, plus its hidden huts
 //   and Wayfarers' Rest visits. Badges: 0 not cleared, 1 bronze (cleared),
 //   2 silver (and every star gem), 3 gold (everything).
 // ---------------------------------------------------------------------------
 const TRACK_LABELS = {
   clear: 'COURSE CLEAR', gem: 'STAR GEM', exit: 'SECRET EXIT', power: 'HIDDEN POWER-UP', quake: 'QUAKE BLOCK',
   vault: 'TREASURE ROOM', heaven: 'COIN HEAVEN', horn: 'SWALLOW HORN', bell: 'GONDOLA BELL', omen: 'GOLD GONDOLA CALLED', hut: 'HIDDEN HUT FOUND',
-  mist: 'MIST PUFF',
+  mist: 'MIST PUFF', egg: 'LUMO EGG',
 };
 // one letter per kind for the map footer (a lit letter: found, a dark '?': not yet)
-const TRACK_ICONS = { clear: 'C', gem: '*', exit: 'X', power: 'P', quake: 'Q', vault: 'T', heaven: 'H', horn: 'S', bell: 'B', omen: 'G', hut: 'J', mist: 'M' };
+const TRACK_ICONS = { clear: 'C', gem: '*', exit: 'X', power: 'P', quake: 'Q', vault: 'T', heaven: 'H', horn: 'S', bell: 'B', omen: 'G', hut: 'J', mist: 'M', egg: 'E' };
 let TRACK_INDEX = null;
 function trackIndex() {
   if (TRACK_INDEX) return TRACK_INDEX;
   const idx = {}, add = (k, id) => { if (LEVELS[k] && !(idx[k] || (idx[k] = [])).includes(id)) idx[k].push(id); };
-  const KIND_ID = { 'secret-exit': 'exit', 'gate-exit': 'exit', 'hidden-power': 'power', quake: 'quake', 'treasure-room': 'vault', 'coin-heaven': 'heaven', horn: 'horn', 'mist-cloud': 'mist' };
+  const KIND_ID = { 'secret-exit': 'exit', 'gate-exit': 'exit', 'hidden-power': 'power', quake: 'quake', 'treasure-room': 'vault', 'coin-heaven': 'heaven', horn: 'horn', 'mist-cloud': 'mist', 'lumo-egg': 'egg' };
   for (const e of SECRETS) if (!e.extra && KIND_ID[e.kind]) add(e.course, KIND_ID[e.kind]);
   for (const W of WORLDS) {
     const S = W.secrets || {};
@@ -13877,6 +14446,12 @@ const PHYS = {
   SLOPE_STEP: 3, SLOPE_STICK: 4, SLOPE_DOWN: 0.5, SLOPE_UP: 0.3,
   SLIDE_ACC: 0.11, SLIDE_MAX: 3.8, SLIDE_FRIC: 0.035, SHELL_DOWN: 1.0,
   TWIRL: 4.25, FENCE: 1.0, PUNCH_T: 12, FLIP_T: 18, PALE_T: 300, DOOR_T: 20,
+  // springs (T.BOUNCE): the high bounce (SPRING_HI, a low one SPRING_LO) comes
+  // with the jump held as Kip lands, or pressed up to SPRING_EARLY frames
+  // before the landing, or in the first SPRING_LATE frames of the bounce (a
+  // pressed one rises in full even if the button is let go)
+  // (browser only so far: the ROM, snes/src/player.s, still has the held rule)
+  SPRING_HI: 6.3, SPRING_LO: 4.3, SPRING_EARLY: 8, SPRING_LATE: 4,
   // balance scales: top speed of the pans (px a frame); seesaw log: its
   // steepest tilt (radians) and how fast it turns
   SCALE_V: 1.2, SEESAW_ANG: 0.32, SEESAW_TURN: 0.006,
@@ -13933,6 +14508,9 @@ class Player extends Ent {
     // punchT, flipT: swinging through a flip panel), pale block (paleT: frames
     // crouched on one, backdrop: { until } while behind the scenery)
     this.twirl = false; this.twirlBuf = 0; this.slide = false; this.slideChain = 0;
+    // springs: springBuf (frames left of an early jump press), springT (frames
+    // left to turn a low bounce into the high one with a late press)
+    this.springBuf = 0; this.springT = 0; this.springRise = false;
     this.fence = false; this.fenceSide = 0; this.punchT = 0; this.flipT = 0; this.paleT = 0; this.backdrop = null;
     this.prevBottom = this.y + this.h;
   }
@@ -13959,11 +14537,14 @@ class Player extends Ent {
   update() {
     const g = this.game, lv = g.level;
     this.t++;
-    // a steed (src/foes.js) is lost on the way out: a pipe, another area, a miss
-    if (this.mount && (this.dead || this.warp || this.mount.dead || !g.ents.includes(this.mount))) this.mount.release(this);
+    // a steed (src/foes.js) is lost on the way out: a pipe, another area, a miss;
+    // a Lumo (keep) comes along through a log or a door: it joins the new area
+    if (this.mount && this.mount.keep && !this.dead && !this.mount.dead && !g.ents.includes(this.mount)) g.add(this.mount);
+    if (this.mount && (this.dead || (this.warp && !this.mount.keep) || this.mount.dead || !g.ents.includes(this.mount))) this.mount.release(this);
     if (this.dead) { this.updateDead(); return; }
     if (this.warp) { this.updateWarp(); return; }
     const I = this.readInput();
+    if (I.TP && this.mount && this.mount.dismount) { this.mount.dismount(this); I.TP = false; } // off a Lumo: the twirl button (src/foes.js)
     if (this.invuln > 0) this.invuln--;
     if (this.comet > 0) {
       this.comet--;
@@ -14073,6 +14654,18 @@ class Player extends Ent {
 
     // ---- jumping / swimming ----
     if (I.JP) this.jumpBuf = 7; else if (this.jumpBuf > 0) this.jumpBuf--;
+    if (I.JP) this.springBuf = PHYS.SPRING_EARLY; else if (this.springBuf > 0) this.springBuf--;
+    // a late press on a spring: the low bounce becomes the high one (as if
+    // the jump had been held on landing, k frames ago)
+    if (this.springT > 0) {
+      const k = PHYS.SPRING_LATE - this.springT;
+      this.springT--;
+      if (I.JP && !this.onGround && !this.inWater && this.vy < 0) {
+        this.vy = Math.min(this.vy, -PHYS.SPRING_HI + PHYS.G_HOLD * k);
+        this.jumping = true; this.springRise = true;
+        this.jumpBuf = 0; this.springBuf = 0; this.springT = 0;
+      }
+    }
     if (I.TP) this.twirlBuf = 7; else if (this.twirlBuf > 0) this.twirlBuf--;
     if (this.onGround) this.coyote = 6; else if (this.coyote > 0) this.coyote--;
     if (inSand) {
@@ -14131,7 +14724,8 @@ class Player extends Ent {
       if (this.form === 'fins') this.finSteer(I);
     } else {
       let gr = PHYS.G;
-      if (this.vy < 0) gr = this.jumping && I.JH ? PHYS.G_HOLD : PHYS.G_REL;
+      // (a high spring bounce from an early or late press rises like a held one: springRise)
+      if (this.vy < 0) gr = this.jumping && (I.JH || this.springRise) ? PHYS.G_HOLD : PHYS.G_REL;
       if (this.form === 'gale' && !this.onGround) {
         if (this.flyT > 0) {
           this.flyT--;
@@ -14159,7 +14753,7 @@ class Player extends Ent {
       this.vy = Math.min(this.vy + gr, PHYS.MAXFALL);
       if (inSand && this.vy > 0.45) this.vy = 0.45;
     }
-    if (this.vy >= 0) this.jumping = false;
+    if (this.vy >= 0) { this.jumping = false; this.springRise = false; }
 
     // ---- move ----
     const preY = this.y, preVy = this.vy;
@@ -14217,9 +14811,15 @@ class Player extends Ent {
       this.flyT = 0;
       this.flutter = 0;
       if (r.down && r.floorId === T.BOUNCE) {
-        this.vy = I.JH ? -6.3 : -4.3;
+        // high with the jump held, or pressed just before (springBuf); a low
+        // bounce can still turn high with a press in its first frames (springT)
+        const pressed = this.springBuf > 0, hi = I.JH || pressed;
+        this.vy = hi ? -PHYS.SPRING_HI : -PHYS.SPRING_LO;
         this.onGround = false;
-        this.jumping = I.JH;
+        this.jumping = hi;
+        this.springT = hi ? 0 : PHYS.SPRING_LATE;
+        this.springRise = pressed; // (a press, even let go at once: the full bounce all the same)
+        if (hi) { this.jumpBuf = 0; this.springBuf = 0; }
         lv.bump(r.floorTx, r.floorTy, true);
         Sound.sfx('bounce');
       } else if (r.down && r.spike) this.hurt();
@@ -15492,7 +16092,9 @@ function satchelPouch() {
 //   silver for SWITCH_T frames every foe on the screen turns into a silver coin
 //          that drops and waits to be taken, and so does every foe that comes
 //          on screen meanwhile (the foes a Quake Block knocks out; never a boss)
-const SWITCH_T = 720;
+// (20 s, the last SWITCH_WARN frames with a tick each second and the HUD
+// counter blinking: what a switch brings keeps at least 50 % slack, tests/sim.js)
+const SWITCH_T = 1200, SWITCH_WARN = 300;
 const SWITCH_KINDS = ['blue', 'reveal', 'silver'];
 class SwapSwitch extends Ent {
   constructor(g, tx, ty, emerge, kind = 'blue') {
@@ -15765,7 +16367,7 @@ class Platform extends Ent {
     }
     else if (this.kind === 'fall' && this.fallT > 0) {
       this.fallT++;
-      if (this.fallT > 22) { this.vy = Math.min(this.vy + 0.12, 4); this.y += this.vy; }
+      if (this.fallT > Platform.FALL_WAIT) { this.vy = Math.min(this.vy + Platform.FALL_ACC, Platform.FALL_MAX); this.y += this.vy; }
       if (this.y > this.lv.h * TILE + 32) { this.dead = true; this.regrow(420); }
     }
     this.dx = this.x - px;
@@ -15803,10 +16405,14 @@ class Platform extends Ent {
         g.fillStyle = PAL.K; for (const x of [3, 18, 34, 44]) g.fillRect(x, 3, 1, 1);
       }
     });
-    const shake = this.kind === 'fall' && this.fallT > 0 && this.fallT < 22 ? (this.t % 4 < 2 ? 1 : -1) : 0;
+    const shake = this.kind === 'fall' && this.fallT > 0 && this.fallT < Platform.FALL_WAIT ? (this.t % 4 < 2 ? 1 : -1) : 0;
     blit(ctx, s, this.x - cx + shake, this.y - cy);
   }
 }
+
+// a falling platform shakes FALL_WAIT frames after the first step, then sinks
+// (FALL_ACC a frame, up to FALL_MAX): time to look and jump on
+Platform.FALL_WAIT = 45; Platform.FALL_ACC = 0.08; Platform.FALL_MAX = 3;
 
 class VineGrow extends Ent {
   constructor(g, tx, ty) { super(g, tx * TILE, ty * TILE, 16, 16); this.tx = tx; this.cur = ty - 1; this.active = true; }
@@ -20264,7 +20870,8 @@ class NimbusImp extends Enemy {
 // The Nimbus Imp's cloud, left behind: a platform that floats in place. Stand
 // on it and it drifts along under Kip wherever he walks, even out over a pit
 // (up / down raise and lower it). It lasts RideCloud.RIDE frames from the first
-// step on (or a few seconds if nobody rides it); then it blinks and melts away.
+// step on (or a few seconds if nobody rides it); then it blinks (its last
+// RideCloud.WARN frames) and melts away.
 class RideCloud extends Ent {
   constructor(g, x, y) { super(g, x, y, 32, 8); this.active = true; this.layer = 0; this.dx = 0; this.dy = 0; this.life = RideCloud.RIDE; this.rideT = 0; this.by = y; this.ridden = false; }
   stood() { this.rideT = 2; this.ridden = true; }
@@ -20284,11 +20891,11 @@ class RideCloud extends Ent {
     this.dx = 0; this.dy = this.y - py;
   }
   draw(ctx, cx, cy) {
-    if (this.life < 90 && this.t % 6 < 3) return;
+    if (this.life < RideCloud.WARN && this.t % 6 < 3) return;
     blit(ctx, art('cloudride', Math.floor(this.t / 10) % 2, 32, 16), this.x - cx, this.y - 4 - cy);
   }
 }
-RideCloud.RIDE = 600;
+RideCloud.RIDE = 960; RideCloud.WARN = 180;
 class BurrEgg extends Enemy {
   constructor(g, x, y, dir, imp) {
     super(g, x, y, 10, 10);
@@ -23731,17 +24338,19 @@ Object.assign(FOE_KINDS, {
 //   action(p)   the run button (instead of a power's shot)
 //   takeHit(p)  a hit: true = the steed took it instead of Kip
 //   release(p)  Kip is off (a hit, a pipe, another area, the course end)
-// A steed is lost when Kip leaves the area or the course: it never comes along.
+//   dismount(p) the twirl button: Kip gets off by himself (a Lumo)
+// A steed is lost when Kip leaves the area or the course: it never comes along
+// (except a Lumo, keep = true: it comes along, see Lumo below).
 // Kip gets on by dropping onto it from above.
 // ---------------------------------------------------------------------------
 const STEED = {
   REMOUNT: 40,       // frames after getting off before Kip can climb back on
   BOOT_HOP: 1.1,     // the Boot Steed: jumps 10 % stronger (about 21 % higher)
   BOOT_LIFT: 4,      // Kip stands 4 pixels up, his feet in the boot
-  LUMO_LIFT: 10,     // Lumo: Kip sits on its back, 10 pixels up
+  LUMO_LIFT: 11,     // Lumo: Kip sits in its saddle, 11 pixels up (a big Kip: LUMO_LIFT_BIG)
   TONGUE: 44, TONGUE_T: 16, // Lumo's tongue: its reach (pixels) and frames out and back
   SWALLOW: 24,       // frames to swallow a foe into a seed
-  FLUTTER: 36, FLUTTER_UP: 0.9, FLUTTER_MAX: 1.2, // the flutter: frames per jump, lift a frame, top climb speed
+  FLUTTER: 36, FLUTTER_UP: 0.9, FLUTTER_MAX: 1.2, // the flutter: frames per jump (now STEED.FLY by kind), lift a frame, top climb speed
   FLEE: 150, FLEE_V: 2.2, // a hit: Lumo runs off this long, this fast
   SEED_V: 3.4,       // a spat seed's speed
 };
@@ -23833,29 +24442,123 @@ class BootSteed extends Steed {
   }
 }
 
-// Lumo: a leaf chameleon with a saddle, Kip's companion steed. It shoots out
-// its sticky tongue (run): a small foe it catches is swallowed into a seed, a
-// shell-backed one is held in its mouth; run again spits the seed (it knocks a
-// foe out) or the shell (sliding). Holding jump while falling it flutters its
-// legs and climbs a little (once a jump). When Kip is hit he is not hurt: he
-// falls off and Lumo runs away; it stops after a while and waits for him.
+// Lumo: Kip's companion steed, a round little dragon pup with a saddle. It
+// hatches from an egg (LumoEgg) of one of four kinds (LUMO_KINDS); Kip gets on
+// by dropping onto it from above and off with the twirl button (a hop back off
+// its saddle). Every kind:
+//   - shoots out its sticky tongue (run): a small foe it catches is swallowed
+//     into a seed, a shell-backed one is held in its mouth; run again spits the
+//     seed (it knocks a foe out) or the shell (sliding);
+//   - flies: holding jump while falling it flaps its wings and climbs, for as
+//     long as its wings last (STEED.FLY frames; they rest on the ground);
+//   - when Kip is hit, he is not hurt: he falls off and the Lumo runs away; it
+//     stops after a while and waits for him to climb on again.
+// The kinds:
+//   green   the all-rounder: the tongue, seeds and shells
+//   red     a swallowed foe turns into fire: run spits STEED.FIRE_N fireballs
+//   blue    the flyer: the longest wings (STEED.FLY.blue), and every new press
+//           of jump in the air is a wingbeat up (it uses STEED.FLAP_COST of them)
+//   yellow  heavy: landing from a fall faster than STEED.QUAKE_V shakes the
+//           ground and knocks out the foes standing near it (STEED.QUAKE_R)
+// Flight stays fair: the wings tire (the meter refills only on the ground),
+// and Kip's head never rises over STEED.FLY_TOP pixels from the top of the area.
+// A Lumo comes along: through logs and doors into the next area, and into the
+// next course (save.steed, kept at the goal). It waits outside fortresses,
+// castles, airships, water courses and the extras (lumoWelcome); a lost life
+// or Kip getting off (or knocked off) and leaving it behind ends the ride.
+const LUMO_KINDS = ['green', 'red', 'blue', 'yellow']; // (the art variants: src/cast.js lumoParts)
+Object.assign(STEED, {
+  LUMO_LIFT_BIG: 7,  // a big Kip sits lower in the saddle (his legs are longer)
+  FLY: { green: 60, red: 60, blue: 200, yellow: 45 }, // frames of flight before the wings tire
+  FLAP: 2.8, FLAP_COST: 18, // a blue Lumo's wingbeat: its lift and what it costs
+  FLY_TOP: 4,        // in flight Kip's head stays this far under the top of the area
+  FIRE_N: 3, FIRE_V: 4, // a red Lumo: fireballs from one swallowed foe, their speed
+  QUAKE_V: 3.4, QUAKE_R: 80, // a yellow Lumo: the landing speed that shakes the ground, its reach (pixels)
+  HATCH: 50,         // frames an egg wobbles before it hatches
+});
 class Lumo extends Steed {
-  constructor(g, x, y) {
+  constructor(g, x, y, o) {
     super(g, x - 4, y - 6, 22, 22);
-    this.lift = STEED.LUMO_LIFT; this.hop = 1;
-    this.tongue = 0; this.mouth = null; this.gulp = 0; this.flutter = 0; this.fluttered = false; this.flee = 0;
+    this.kind = LUMO_KINDS.includes(o && o.kind) ? o.kind : 'green';
+    this.lift = STEED.LUMO_LIFT; this.hop = 1; this.keep = true;
+    this.tongue = 0; this.mouth = null; this.gulp = 0; this.fire = 0; this.flee = 0;
+    this.wings = STEED.FLY[this.kind]; this.flying = false; this.fallV = 0; this.wasAir = false; this.front = null;
+    // (flutter / fluttered: the old names of the flight, kept for the bot and tests)
+    this.flutter = 0; this.fluttered = false;
+  }
+  // how high Kip sits: a big Kip lower (his hips on the saddle either way)
+  liftFor(p) { return p.big && !p.crouch ? STEED.LUMO_LIFT_BIG : STEED.LUMO_LIFT; }
+  touchPlayer(p) {
+    if (!this.rider) this.lift = this.liftFor(p);
+    super.touchPlayer(p);
+  }
+  onMount() {
+    this.flee = 0; this.vx = 0;
+    if (this.game.save) this.game.save.steed = this.kind; // it comes along (save.steed)
+  }
+  // in the saddle at once (a Lumo kept from the last course: lumoArrive)
+  seat(p) {
+    this.lift = this.liftFor(p);
+    this.rider = p; p.mount = this;
+    p.y = this.y + this.h - p.h - this.lift; p.h += this.lift;
+    this.follow(p);
+    this.onMount(p);
+  }
+  // off with the twirl button: Kip hops back off the saddle, the Lumo stays
+  dismount(p) {
+    this.release(p);
+    if (this.game.save) this.game.save.steed = null;
+    p.vy = -PHYS.TWIRL; p.vx = -p.facing * 1.2; p.jumping = true; p.onGround = false;
+    Sound.sfx('twirl');
   }
   follow(p) {
+    this.lift = this.liftFor(p);
     super.follow(p);
-    // the flutter: holding jump while falling, once a jump
-    if (p.onGround || p.inWater) { this.fluttered = false; this.flutter = 0; }
-    else if (!p.auto && Input.down('jump') && p.vy > 0.5 && !this.fluttered) { this.fluttered = true; this.flutter = STEED.FLUTTER; Sound.sfx('flutter'); }
-    if (this.flutter > 0) {
-      if (!Input.down('jump') || p.onGround) this.flutter = 0;
-      else { this.flutter--; p.vy = Math.max(p.vy - STEED.FLUTTER_UP, -STEED.FLUTTER_MAX); }
+    if (!this.front || this.front.dead || !this.game.ents.includes(this.front)) this.front = this.game.add(new LumoSeat(this));
+    if (p.warp) return; // (through a log or a door with Kip)
+    const air = !p.onGround && !p.inWater && !p.climbing;
+    if (!air) {
+      // the wings rest on the ground; a yellow Lumo's heavy landing shakes it
+      if (this.wasAir && this.kind === 'yellow' && this.fallV >= STEED.QUAKE_V) this.quake();
+      this.wings = STEED.FLY[this.kind]; this.flying = false; this.fallV = 0; this.fluttered = false; this.flutter = 0;
+    } else {
+      this.fallV = Math.max(this.fallV, p.vy);
+      const hold = !p.auto && Input.down('jump');
+      // a blue Lumo: a new press of jump in the air is a wingbeat up
+      if (this.kind === 'blue' && !p.auto && Input.pressed('jump') && p.vy > -1.5 && this.wings >= STEED.FLAP_COST) {
+        this.wings -= STEED.FLAP_COST; p.vy = Math.min(p.vy, -STEED.FLAP); this.flying = true; this.fallV = 0;
+        Sound.sfx('flutter');
+      }
+      // holding jump while falling: it flaps its wings and climbs while they last
+      if (hold && this.wings > 0 && (this.flying || p.vy > 0.5)) {
+        if (!this.flying) Sound.sfx('flutter');
+        this.flying = true; this.fluttered = true; this.wings--; this.flutter = this.wings;
+        p.vy = Math.max(p.vy - STEED.FLUTTER_UP, -STEED.FLUTTER_MAX);
+        this.fallV = 0;
+      } else if (this.flying && !hold) this.flying = false;
+      if (this.wings <= 0) this.flying = false;
+      // (the ceiling of flight: never out over the top of the area)
+      if (this.flying && p.y < STEED.FLY_TOP && p.vy < 0) { p.vy = 0; p.y = Math.max(p.y, STEED.FLY_TOP - 2); }
     }
-    if (this.gulp > 0 && --this.gulp === 0) { this.mouth = 'seed'; Sound.sfx('pop'); }
+    this.wasAir = air;
+    if (this.gulp > 0 && --this.gulp === 0) {
+      // swallowed: a seed, or for a red Lumo fire
+      if (this.kind === 'red') { this.mouth = 'fire'; this.fire = STEED.FIRE_N; } else this.mouth = 'seed';
+      Sound.sfx('pop');
+    }
     if (this.tongue > 0) this.lick();
+  }
+  // a yellow Lumo lands hard: the ground shakes, the foes standing near are knocked out
+  quake() {
+    const g = this.game, bottom = this.y + this.h;
+    g.shake = Math.max(g.shake || 0, 10);
+    Sound.sfx('thud');
+    g.puff(this.x - 2, bottom - 4); g.puff(this.x + this.w + 2, bottom - 4);
+    for (const e of g.ents) {
+      if (!e.isEnemy || e.dead || !e.active || e instanceof Boss || e.bossFx) continue;
+      if (Math.abs(e.cx - this.cx) > STEED.QUAKE_R || Math.abs(e.y + e.h - bottom) > 18) continue;
+      if (e.hitBy('quake', sign(e.cx - this.cx) || 1)) g.score(200, e.x, e.y);
+    }
   }
   // the tongue's tip now (it goes out and comes back)
   tip() {
@@ -23882,7 +24585,11 @@ class Lumo extends Steed {
     if (!this.mouth) { this.tongue = STEED.TONGUE_T; Sound.sfx('swoop'); return; }
     // spit what it holds
     const g = this.game, x = this.facing > 0 ? this.x + this.w : this.x - 14, y = this.y + 2;
-    if (this.mouth === 'seed') g.add(new SeedShot(g, x, y + 2, this.facing));
+    if (this.mouth === 'fire') {
+      // a red Lumo: one fireball a press, STEED.FIRE_N from a meal
+      g.add(new LumoFire(g, this.facing > 0 ? this.x + this.w : this.x - 8, y + 4, this.facing));
+      if (--this.fire > 0) { Sound.sfx('spark'); return; }
+    } else if (this.mouth === 'seed') g.add(new SeedShot(g, x, y + 2, this.facing));
     else {
       const s = this.mouth === 'kettle' ? new KettleShell(g, x, y) : new Shell(g, x, y, this.mouth === 'red');
       g.add(s);
@@ -23893,35 +24600,149 @@ class Lumo extends Steed {
   }
   takeHit(p) {
     this.release(p);
-    this.flee = STEED.FLEE; this.facing = -p.facing || 1; this.tongue = 0; this.flutter = 0;
+    if (this.game.save) this.game.save.steed = null; // (until Kip catches it again)
+    this.flee = STEED.FLEE; this.facing = -p.facing || 1; this.tongue = 0; this.flying = false; this.flutter = 0;
     p.invuln = 90; p.vy = -2.5;
     Sound.sfx('hurt');
     return true;
   }
   idle() {
+    this.flying = false;
     if (this.flee > 0) {
       this.flee--;
       this.vx = this.facing * STEED.FLEE_V;
       this.vy = Math.min(this.vy + 0.3, 4.5);
       const r = this.lv.move(this);
       if (r.left || r.right) this.facing = -this.facing;
+      this.onGround = !!r.down;
       if (r.down) { this.vy = 0; if (this.t % 14 === 0) this.vy = -2.4; } // (it hops along in a panic)
       if (this.inLava()) this.dead = true;
       return;
     }
     super.idle();
+    this.onGround = this.vy === 0;
+    // (waiting, it turns to look at Kip)
+    const p = this.game.player;
+    if (p && this.t % 30 === 0) this.facing = p.cx < this.cx ? -1 : 1;
   }
+  // the frame (src/cast.js ART.lumo): 0 standing, 1-2 walking, 3-4 running,
+  // 5 jumping, 6 tongue, 7-8 flying, 9-10 running off
+  frame() {
+    const p = this.rider;
+    if (this.flee > 0) return 9 + (Math.floor(this.t / 4) % 2);
+    if (this.tongue > 0) return 6;
+    if (this.flying) return 7 + (Math.floor(this.t / 5) % 2);
+    if (p ? !p.onGround && !p.climbing : !this.onGround) return 5;
+    const v = Math.abs(p ? p.vx : this.vx);
+    if (v > 2.6) return 3 + (Math.floor(this.t / 4) % 2);
+    if (v > 0.2) return 1 + (Math.floor(this.t / 6) % 2);
+    return 0;
+  }
+  variant() { return LUMO_KINDS.indexOf(this.kind) + (this.mouth || this.gulp ? 4 : 0); }
   draw(ctx, cx, cy) {
-    const p = this.rider, walk = p ? Math.abs(p.vx) > 0.2 && p.onGround : false;
-    const f = this.flee > 0 ? Math.floor(this.t / 4) % 2 : this.flutter > 0 ? 3 : this.tongue > 0 ? 2 : walk ? Math.floor(this.t / 6) % 2 : 0;
-    blit(ctx, art('lumo', f, 24, 24, this.mouth || this.gulp ? 1 : 0), this.x - 1 - cx, this.y - 2 - cy, this.facing < 0);
+    const f = this.frame(), x = this.x + this.w / 2 - 16 - cx, y = this.y + this.h - 32 - cy;
+    blit(ctx, art('lumo', f, 32, 32, this.variant()), x, y, this.facing < 0);
     if (this.tongue > 0) {
-      const t = this.tip(), from = this.facing > 0 ? this.x + this.w - 4 : this.x + 4;
+      const t = this.tip(), from = this.facing > 0 ? this.x + this.w + 1 : this.x - 1;
       ctx.fillStyle = '#e8506a';
       ctx.fillRect(Math.round(Math.min(from, t.x + 4) - cx), Math.round(this.y + 6 - cy), Math.round(Math.abs(t.x + 4 - from)), 2);
       blit(ctx, art('tongueTip', 0, 8, 8), t.x - cx, t.y - cy);
     }
   }
+  // its near side over the rider (LumoSeat): Kip sits in the saddle
+  drawFront(ctx, cx, cy) {
+    if (this.rider && this.rider.invuln > 0 && Math.floor(this.rider.invuln / 3) % 2 === 0) return;
+    blit(ctx, art('lumoFront', this.frame(), 32, 32, this.variant()), this.x + this.w / 2 - 16 - cx, this.y + this.h - 32 - cy, this.facing < 0);
+  }
+}
+// The near side of a ridden Lumo, drawn over Kip (layer 3): it only draws.
+class LumoSeat extends Ent {
+  constructor(lu) { super(lu.game, lu.x, lu.y, 1, 1); this.lu = lu; this.layer = 3; this.active = true; }
+  update() { this.x = this.lu.x; this.y = this.lu.y; if (this.lu.dead || !this.lu.rider) this.dead = true; }
+  draw(ctx, cx, cy) { if (!this.dead && this.lu.rider) this.lu.drawFront(ctx, cx, cy); }
+}
+// A Lumo egg: it rises out of its block (an egg block, src/course.js
+// LUMO_EGGS), hops onto the block, wobbles and hatches into a Lumo of its kind
+// that turns to Kip.
+class LumoEgg extends Ent {
+  constructor(g, tx, ty, kind) {
+    super(g, tx * TILE + 1, ty * TILE + 2, 14, 14);
+    this.kind = LUMO_KINDS.includes(kind) ? kind : 'green';
+    this.active = true; this.layer = 1; this.behind = true; this.emergeT = 28; this.hatchT = 0;
+    Sound.sfxAt('sprout', tx * TILE + 8);
+  }
+  update() {
+    this.t++;
+    if (this.emergeT > 0) {
+      this.y -= 0.5;
+      if (--this.emergeT === 0) { this.behind = false; this.vy = -1.6; }
+      return;
+    }
+    this.vy = Math.min(this.vy + 0.2, 4);
+    const r = this.lv.move(this);
+    if (r.down) this.vy = 0;
+    if (this.inLava()) { this.dead = true; return; }
+    if (++this.hatchT >= STEED.HATCH) this.hatch();
+  }
+  hatch() {
+    const g = this.game, lu = new Lumo(g, 0, 0, { kind: this.kind });
+    lu.x = this.cx - lu.w / 2; lu.y = this.y + this.h - lu.h;
+    // (room for it: under a low ceiling it comes out a little lower)
+    if (!this.lv.boxFree(lu.x, lu.y, lu.w, lu.h)) for (let d = 1; d <= 8 && !this.lv.boxFree(lu.x, lu.y, lu.w, lu.h); d++) lu.x += d % 2 ? d : -d;
+    lu.vy = -2.4;
+    lu.facing = g.player && g.player.cx < lu.cx ? -1 : 1;
+    g.add(lu);
+    g.puff(this.cx, this.y + 6);
+    this.dead = true;
+    Sound.sfx('pop');
+  }
+  draw(ctx, cx, cy) {
+    const f = this.emergeT > 0 ? 0 : this.hatchT > STEED.HATCH - 10 ? 3 : this.hatchT > 12 ? 1 + (Math.floor(this.hatchT / 6) % 2) : 0;
+    blit(ctx, art('lumoEgg', f, 16, 16, LUMO_KINDS.indexOf(this.kind)), this.x - 1 - cx, this.y - 2 - cy);
+  }
+}
+// a red Lumo's fireball: it flies straight, burns the first foe it hits
+// (like a spark) and melts ice
+class LumoFire extends Ent {
+  constructor(g, x, y, dir) { super(g, x, y, 8, 8); this.vx = dir * STEED.FIRE_V; this.active = true; this.isShot = true; this.layer = 3; }
+  update() {
+    this.t++;
+    const r = this.lv.move(this);
+    if (r.left || r.right) this.lv.meltIce(r.hx, r.hy);
+    if (r.left || r.right || r.up || r.down || this.t > 90) { this.dead = true; this.game.puff(this.cx, this.y + 4); return; }
+    for (const e of this.game.ents) {
+      if (!e.isEnemy || e.dead || !e.active || !overlap(this, e)) continue;
+      if (!(e.immune && e.immune.spark) && e.hitBy('spark', sign(this.vx))) this.game.score(200, e.x, e.y);
+      this.dead = true; this.game.puff(this.cx, this.y + 4);
+      return;
+    }
+    this.offscreenDead();
+  }
+  draw(ctx, cx, cy) { blit(ctx, art('emberball', Math.floor(this.t / 3) % 2, 8, 8), this.x - cx, this.y - cy, this.vx < 0); }
+}
+// A course a Lumo may come into (save.steed): not fortresses, castles,
+// airships, water courses or the extras; there it waits for the next course.
+function lumoWelcome(key) {
+  const L = LEVELS[key];
+  return !!L && !L.castle && !L.fortress && !L.airship && !L.water && !L.extra;
+}
+// The start of a course (Game.beginPlay): a Lumo kept from the last one
+// (save.steed) carries Kip in.
+function lumoArrive(g) {
+  const s = g.save, p = g.player;
+  if (!s || !LUMO_KINDS.includes(s.steed) || !p || !lumoWelcome(g.levelKey)) return null;
+  const lu = g.add(new Lumo(g, 0, 0, { kind: s.steed }));
+  lu.x = p.cx - lu.w / 2; lu.y = p.y + p.h - lu.h;
+  lu.seat(p);
+  g.updateCamera(true);
+  return lu;
+}
+// The goal (Game.finishLevel): the Lumo Kip rides comes along to the next
+// course; none, none (a course it waits outside of keeps the one waiting).
+function lumoLeave(g) {
+  if (!g.save || !lumoWelcome(g.levelKey)) return;
+  const m = g.player && g.player.mount;
+  g.save.steed = m instanceof Lumo && !m.dead ? m.kind : null;
 }
 // a seed Lumo spits: it flies straight, sinks a little and knocks out the first foe it hits
 class SeedShot extends Ent {
@@ -23944,7 +24765,7 @@ class SeedShot extends Ent {
 Object.assign(FOE_KINDS, {
   // steeds (see above): a Boot Steed standing about, Lumo waiting for Kip
   boot: (g, x, y) => new BootSteed(g, x, y),
-  lumo: (g, x, y) => new Lumo(g, x, y),
+  lumo: (g, x, y, o) => new Lumo(g, x, y, o),
 });
 
 // ---------------------------------------------------------------------------
@@ -24703,17 +25524,18 @@ const Game = {
     }
     if (m.inv) { this.updateInventory(); return; }
     if (m.select) { this.updateWorldSelect(); return; }
-    if (m.list) { if (Input.pressed('drop') || Input.pressed('run') || Input.pressed('start') || Input.pressed('jump')) { m.list = false; Sound.sfx('select'); } return; }
+    if (m.list) { this.updateWorldList(); return; } // (src/extras.js: also the TITLE SCREEN line)
     if (Input.pressed('run') || Input.pressed('start')) {
       m.inv = true;
       m.sel = Math.max(0, this.readyIndex());
       m.act = null;
+      m.pick = null;
       Sound.sfx('select');
       return;
     }
     if (Input.pressed('prev')) this.cycleReady(-1);
     if (Input.pressed('next')) this.cycleReady(1);
-    if (Input.pressed('drop')) { m.list = true; Sound.sfx('select'); return; } // the world checklist (src/extras.js)
+    if (Input.pressed('drop')) { m.list = true; m.listTitle = false; m.listSure = false; Sound.sfx('select'); return; } // the world checklist (src/extras.js)
     for (const [b, dx, dy] of [['left', -1, 0], ['right', 1, 0], ['up', 0, -1], ['down', 0, 1]]) {
       if (!Input.down(b)) continue;
       const r = WorldMap.route(this.curNode(), dx, dy);
@@ -24763,6 +25585,7 @@ const Game = {
   // item) or DROP it for good (asks twice).
   updateInventory() {
     const m = this.map, s = this.save;
+    if (this.updateItemPicker()) return; // ITEM PICKER code: C / Select (src/extras.js)
     if (Input.pressed('prev')) this.cycleReady(-1);
     if (Input.pressed('next')) this.cycleReady(1);
     if (m.act) {
@@ -24784,7 +25607,7 @@ const Game = {
         Store.save(s);
       } else if (!a.sure) {
         a.sure = true;
-        this.mapMsg('DROP ' + ITEM_NAMES[it] + ' FOR GOOD? Z AGAIN');
+        this.mapMsg('DROP ' + ITEM_NAMES[it] + ' FOR GOOD? ' + btn('jump') + ' AGAIN');
       } else {
         this.takeItem(m.sel);
         m.sel = clamp(m.sel, 0, Math.max(0, s.items.length - 1));
@@ -25106,6 +25929,7 @@ const Game = {
     if (cp && cp.area && typeof prepArea === 'function') prepArea(this, cp.area); // a checkpoint past the boss: the final chase (src/foes.js)
     this.loadArea((cp && cp.area) || 'main', cp ? { type: 'checkpoint', tx: cp.tx, ty: cp.ty } : { type: 'start' });
     if (this.save.cometStart) { this.player.comet = PHYS.COMET_TIME; this.save.cometStart = false; }
+    if (typeof lumoArrive === 'function') lumoArrive(this); // a Lumo kept from the last course carries Kip in (save.steed, src/foes.js)
     this.dropQueue = this.save.pending.splice(0);
     this.restoreMusic();
   },
@@ -25206,6 +26030,7 @@ const Game = {
     if (this.state === 'play' && !p.dead && Input.pressed('start')) {
       this.paused = true;
       this.pauseSel = 0;
+      this.pauseSure = false; // (TITLE SCREEN asks once more: updatePause)
       Sound.sfx('pause');
       return;
     }
@@ -25292,20 +26117,39 @@ const Game = {
     for (const q of this.parts) q.update();
     this.parts = this.parts.filter((q) => q.life > 0);
   },
-  // Pause (in a course): CONTINUE (0) or EXIT TO MAP (1). No satchel here: it
-  // opens on the world map, before a course (classic style).
+  // Pause (in a course): CONTINUE (0), EXIT TO MAP (1) or TITLE SCREEN (2: the
+  // first Z only asks, QUIT TO TITLE? Z AGAIN). No satchel here: it opens on the
+  // world map, before a course (classic style).
   updatePause() {
     const s = this.save;
-    if (Input.pressed('start') || Input.pressed('run')) { this.paused = false; return; }
-    if (['left', 'right', 'up', 'down'].some((b) => Input.pressed(b))) { this.pauseSel = 1 - this.pauseSel; Sound.sfx('select'); }
+    if (Input.pressed('start') || Input.pressed('run')) { this.paused = false; this.pauseSure = false; return; }
+    // up / left: the line above, down / right: the line below (they wrap)
+    for (const [b, d] of [['up', 2], ['left', 2], ['down', 1], ['right', 1]]) {
+      if (Input.pressed(b)) { this.pauseSel = (this.pauseSel + d) % 3; this.pauseSure = false; Sound.sfx('select'); break; }
+    }
     if (!Input.pressed('jump')) return;
+    if (this.pauseSel === 2 && !this.pauseSure) { this.pauseSure = true; Sound.sfx('select'); return; }
     this.paused = false;
-    if (this.pauseSel === 1) {
+    this.pauseSure = false;
+    if (this.pauseSel === 1 || this.pauseSel === 2) {
+      // EXIT TO MAP and TITLE SCREEN keep the same things: no life is lost, the
+      // checkpoint stays, the drops go back into the satchel
       this.recallDrops();
       s.form = this.player.form;
       Store.save(s);
-      this.transition(() => this.enterMap());
+      if (this.pauseSel === 1) this.transition(() => this.enterMap());
+      else this.transition(() => this.quitToTitle());
     }
+  },
+  // Back to the title screen (the pause's TITLE SCREEN, the map checklist's):
+  // the caller has stored the save; CONTINUE on the title goes on from the map.
+  quitToTitle() {
+    if (this.guide && this.endGuide) this.endGuide(false); // (the Guide Lantern, src/guide.js)
+    Sound.tempo = 1;
+    this.paused = false;
+    this.hasSave = !!Store.load();
+    this.titleIdle = 0;
+    this.setState('title');
   },
   updateCannons() {
     const p = this.player;
@@ -25621,6 +26465,7 @@ const Game = {
     }
     delete s.checkpoint[key];
     s.form = this.player.form;
+    if (typeof lumoLeave === 'function') lumoLeave(this); // the Lumo Kip rides comes along (save.steed, src/foes.js)
     this.recallDrops();
     if (this.clearInfo.item) this.keepItem(this.clearInfo.item);
     if (this.clearInfo.prize) this.keepItem(this.clearInfo.prize);
@@ -25648,6 +26493,7 @@ const Game = {
     if (this.guideMiss) this.guideMiss(); // lives lost in this course (the Guide Lantern, src/guide.js)
     s.lives--;
     s.form = 'small';
+    if (s.steed) s.steed = null; // a lost life ends the ride on a Lumo (src/foes.js)
     Store.save(s);
     if (s.lives <= 0) this.transition(() => this.setState('gameover'));
     else this.transition(() => this.enterMap());
@@ -25659,10 +26505,42 @@ const Game = {
       s.lives = 5;
       s.score = 0;
       s.coins = 0;
+      if (this.menuSel === 0) this.resetWorld(s.world); // CONTINUE: WORLD N STARTS OVER
       Store.save(s);
       if (this.menuSel === 0) this.transition(() => this.enterMap());
       else this.transition(() => this.setState('title'));
     }
+  },
+  // CONTINUE after a GAME OVER: the world Kip is in starts over (the classic rule).
+  // Its courses, fortresses, castle and huts go back to uncleared and what was found
+  // in them goes (star gems, finds, secret exits, checkpoints, guide marks); the
+  // world's own secrets (its Gold Gondola G<w>, the hidden parts and fortress roads
+  // already announced) and map features (thorn patrols, snares, boulders, rock and
+  // lucky huts, shrines, the airship, a Mist Puff path) reset too, and Kip is back
+  // at its start node. Other worlds, the satchel, the unlocks and the settings stay.
+  // (TITLE SCREEN after a GAME OVER keeps the save as it is.)
+  resetWorld(w) {
+    const s = this.save, W = WORLDS[w - 1];
+    if (!W) return;
+    const keys = new Set(typeof worldCourses === 'function' ? worldCourses(w) : []);
+    for (const k of Object.values(W.nodes)) if (k !== 'start' && (parseInt(k, 10) === w || String(k).startsWith('hut'))) keys.add(k);
+    for (const k of keys) {
+      for (const T of [s.cleared, s.gems, s.found, s.checkpoint, s.secrets, s.guided]) if (T) delete T[k];
+      if (this.misses) delete this.misses[k];
+    }
+    if (s.secrets) delete s.secrets['G' + w];
+    // seen: '<w><ch>' hidden map parts and '<w>road<ch>' fortress roads of this world
+    for (const id of Object.keys(s.seen || {})) if (new RegExp('^' + w + '(?!\\d)').test(id)) delete s.seen[id];
+    for (const f of ['patrols', 'snares', 'boulders', 'lucky', 'airship', 'airHops']) if (s[f]) delete s[f][w];
+    if (s.mist && s.mist.w === w) s.mist = null;
+    if (typeof MAP_FEATURES !== 'undefined') {
+      for (const f of MAP_FEATURES[w] || []) {
+        const h = featHut(w, f);
+        if (h && s.mapHuts) delete s.mapHuts[h.key];
+        if (f.kind === 'shrine' && s.shrines) delete s.shrines[f.color];
+      }
+    }
+    s.nodes[w] = 'S';
   },
   // the ending: epilogue pages, then the credits; the save is marked done when
   // it starts (src/story.js beginEnding)
@@ -25805,14 +26683,14 @@ const Game = {
     }
     this.restoreMusic();
   },
-  // the timed switches run down: a tick each second in the last three, then the
-  // blue swap ends; while a silver switch runs, every foe on the screen turns
+  // the timed switches run down: a tick each second in the last SWITCH_WARN
+  // frames (five seconds), then the blue swap ends; while a silver switch runs, every foe on the screen turns
   // into a silver coin (the foes a Quake Block knocks out; never a boss)
   updateSwitches(lv, p) {
     for (const k of ['swapT', 'silverT']) {
       if (this[k] <= 0) continue;
       this[k]--;
-      if (this[k] > 0 && this[k] <= 180 && this[k] % 60 === 0) Sound.sfx('tick');
+      if (this[k] > 0 && this[k] <= SWITCH_WARN && this[k] % 60 === 0) Sound.sfx('tick');
       if (this[k] === 0) { if (k === 'swapT') lv.swapEnd(p); this.restoreMusic(); }
     }
     if (this.silverT <= 0) return;
@@ -25997,10 +26875,10 @@ const Game = {
     // title extras: #title[&codes=levelselect,galestart], #ls=W (level select),
     // #snd=N (sound test), #rest=W (Wayfarers' Rest; &fly for the swallows),
     // #demo=N (attract demo N, use &ff to move on), #map=W&secrets (hidden parts open)
-    if (h.has('codes')) for (const id of h.get('codes').split(',')) if (CODES.some((c) => c.id === id)) this.codes[id] = true;
+    if (h.has('codes')) for (const id of h.get('codes').split(',')) if (ALL_CODES.some((c) => c.id === id)) this.codes[id] = true;
     if (h.has('title')) {
       this.setState('title');
-      if (h.has('codes')) { this.codeMsg = CODES.find((c) => this.codes[c.id]).name + ' ON'; this.codeMsgT = 999; }
+      if (h.has('codes')) { const c = ALL_CODES.find((c) => this.codes[c.id]); this.codeMsg = c.msg || c.name + ' ON'; this.codeMsgT = 999; }
     } else if (h.has('ls')) {
       this.codes.levelselect = true;
       this.openLevelSelect();
@@ -26226,7 +27104,7 @@ const Game = {
         ['rushback', 4, 24, 24, 0, 2], ['wallbreaker', 5, 24, 24], ['wingback', 2, 32, 24], ['lunger', 2, 32, 24, 0], ['lunger', 1, 32, 24, 1],
       ] : page === 'bestiary6' ? [
         // steeds (Steed in src/foes.js); Kip riding them below
-        ['boot', 3], ['lumo', 4, 24, 24, 0, 1], ['tongueTip', 1, 8, 8], ['seedShot', 2, 8, 8],
+        ['boot', 3], ['tongueTip', 1, 8, 8], ['seedShot', 2, 8, 8], ['emberball', 2, 8, 8], ['lumoEgg', 4, 16, 16, 0, 1, 2, 3],
       ] : page === 'bestiary3' ? [
         // grand foes
         ['gbumbler', 2, 32, 32, 0, 1], ['gbumblerFlat', 1, 32, 16], ['gsnail', 2, 32, 32, 0, 1], ['gshell', 2, 32, 32, 0], ['gwings', 2, 32, 32], ['gscowlet', 2, 32, 32],
@@ -26287,10 +27165,24 @@ const Game = {
     // (bestiary6: Kip riding each steed as in the game: his feet `lift` pixels
     // up, Lumo drawn under him, the boot over his legs)
     if (page === 'bestiary6') {
+      // each kind of Lumo in a row (src/foes.js LUMO_KINDS): standing, running,
+      // tongue out (cheeks full), flying, running off; then small and big Kip in
+      // its saddle, its near side (lumoFront) drawn over him as in the game
+      const top = y + rowH + 4;
+      for (let v = 0; v < 4; v++) {
+        const ly = top + v * 34;
+        [0, 3, 6, 7, 9].forEach((f, i) => blit(ctx, art('lumo', f, 32, 32, v + (f === 6 ? 4 : 0)), 2 + i * 34, ly));
+        for (const big of [false, true]) {
+          const lx = 182 + (big ? 38 : 0), kip = heroSprite(big, 'walk', 1, 'normal', null), lift = big ? STEED.LUMO_LIFT_BIG : STEED.LUMO_LIFT;
+          blit(ctx, art('lumo', big ? 7 : 1, 32, 32, v), lx, ly);
+          blit(ctx, kip, lx + 16 - 12, ly + 32 - lift - 30);
+          blit(ctx, art('lumoFront', big ? 7 : 1, 32, 32, v), lx, ly);
+        }
+      }
       let rx = 8;
-      const by = y + rowH + 48;
+      const by = top + 4 * 34 + 28;
       for (const big of [false, true]) {
-        for (const [n, sw, sh, lift, over] of [['lumo', 24, 24, STEED.LUMO_LIFT, false], ['boot', 16, 16, STEED.BOOT_LIFT, true]]) {
+        for (const [n, sw, sh, lift, over] of [['boot', 16, 16, STEED.BOOT_LIFT, true]]) {
           const kip = heroSprite(big, 'stand', 0, 'normal', null);
           if (!over) blit(ctx, art(n, 0, sw, sh), rx, by - sh);
           blit(ctx, kip, rx + sw / 2 - kip.w / 2, by - lift - kip.h);
@@ -26305,8 +27197,10 @@ const Game = {
     this.renderTitleBg(ctx);
     if (this.codeMsgT > 0) {
       this.codeMsgT--;
-      this.panel(ctx, VW / 2 - 70, 3, 140, 13);
-      drawText(ctx, this.codeMsg, VW / 2, 7, PAL.Y, 1, 'center');
+      // the accepted code in big letters (so it is read at a glance)
+      const mw = Math.min(VW - 8, textWidth(this.codeMsg) * 2 + 14);
+      this.panel(ctx, Math.floor((VW - mw) / 2), 2, mw, 16);
+      drawText(ctx, this.codeMsg, VW / 2, 5, PAL.Y, 2, 'center');
     }
     const items = this.titleItems();
     this.panel(ctx, VW / 2 - 50, 66, 100, 12 + items.length * 10);
@@ -26322,9 +27216,18 @@ const Game = {
     });
     const hy = 82 + items.length * 10;
     this.panel(ctx, 4, hy, VW - 8, 36, 0.7);
-    drawText(ctx, 'ARROWS/WASD MOVE  Z/SPACE JUMP  X/SHIFT RUN', VW / 2, hy + 5, PAL.w, 1, 'center');
-    drawText(ctx, 'ENTER PAUSE (SATCHEL ON THE MAP)  C DROP READY ITEM', VW / 2, hy + 15, PAL.w, 1, 'center');
-    drawText(ctx, (this.codes.soundtest ? 'V/PAD X TWIRL  M MUTE  C HERE: SOUND TEST' : 'V/L OR PAD X TWIRL HOP  M MUTE'), VW / 2, hy + 25, PAL.G, 1, 'center');
+    // (the names of the device the player used last: btn, src/util.js)
+    const help = Input.device === 'pad' ? ['D-PAD MOVE  A/B JUMP  X RUN  LB/RB ITEM', 'START PAUSE (SATCHEL ON THE MAP)  SELECT DROP READY ITEM',
+      this.codes.soundtest ? 'Y TWIRL  SELECT: SOUND TEST  TITLE: PAUSE/MAP SELECT' : 'Y TWIRL HOP  TITLE: PAUSE OR MAP SELECT']
+      // (the on-screen buttons: src/touch.js TouchPad.LABELS)
+      : Input.device === 'touch' ? ['D-PAD MOVE  JUMP  RUN  ITEM L/ITEM R READY ITEM', 'PAUSE (SATCHEL ON THE MAP)  DROP: DROP READY ITEM',
+        this.codes.soundtest ? 'TWIRL HOP  DROP: SOUND TEST  TITLE: PAUSE/MAP DROP' : 'TWIRL HOP  TITLE: PAUSE OR MAP DROP']
+        : ['ARROWS/WASD MOVE  Z/SPACE JUMP  X/SHIFT RUN', 'ENTER PAUSE (SATCHEL ON THE MAP)  C DROP READY ITEM',
+          // (TITLE: the pause's TITLE SCREEN, or C on the map: the checklist's TITLE SCREEN line)
+          this.codes.soundtest ? 'V/PAD Y TWIRL  M MUTE  C: SOUND TEST  TITLE: PAUSE/MAP C' : 'V/L OR PAD Y TWIRL HOP  M MUTE  TITLE: PAUSE OR MAP C'];
+    drawText(ctx, help[0], VW / 2, hy + 5, PAL.w, 1, 'center');
+    drawText(ctx, help[1], VW / 2, hy + 15, PAL.w, 1, 'center');
+    drawText(ctx, help[2], VW / 2, hy + 25, PAL.G, 1, 'center');
     const on = this.activeCodeNames();
     if (on.length) drawText(ctx, 'CODES: ' + on.join(', '), VW / 2, hy + 39, PAL.Y, 1, 'center');
   },
@@ -26391,14 +27294,15 @@ const Game = {
     this.panel(ctx, 2, fy, VW - 4, 14);
     let label = '';
     if (key === undefined) label = this.panelLabel(node); // a minigame panel (src/minigames.js)
-    else if (key === 'start') label = 'START - CHOOSE A PATH' + (s.maxWorld > 1 ? '  Z: WORLDS' : '');
-    else if (key.startsWith('hut')) label = (key.endsWith('-s') ? 'HIDDEN HUT' : 'TREASURE HUT') + (s.cleared[key] ? ' (EMPTY)' : ' - PRESS Z');
+    else if (key === 'start') label = 'START - CHOOSE A PATH' + (s.maxWorld > 1 ? '  ' + btn('jump') + ': WORLDS' : '');
+    else if (key.startsWith('hut')) label = (key.endsWith('-s') ? 'HIDDEN HUT' : 'TREASURE HUT') + (s.cleared[key] ? ' (EMPTY)' : ' - PRESS ' + btn('jump'));
     else if (LEVELS[key]) label = key + ' ' + LEVELS[key].name + (s.cleared[key] ? '  CLEAR' : '');
     drawText(ctx, label, 6, fy + 4, PAL.w);
     // the course's checklist over the footer: a lit letter when found, a dark '?' when not
     if (LEVELS[key]) this.drawChecklistStrip(ctx, courseChecklist(key, s), VW - 4, fy - 11, 'right');
-    drawText(ctx, 'ENTER SATCHEL ' + s.items.length, VW - 6, fy + 4, PAL.G, 1, 'right');
+    drawText(ctx, btn('start') + ' SATCHEL ' + s.items.length, VW - 6, fy + 4, PAL.G, 1, 'right');
     if (m.inv) this.drawSatchel(ctx, 62, m.sel, m.act, m.msgT > 0 ? m.msg : '');
+    if (m.inv) this.drawItemPicker(ctx, 62); // (ITEM PICKER code, src/extras.js)
     if (m.select) {
       const n = s.maxWorld, w = Math.max(150, n * 18 + 20), x0 = Math.floor((VW - w) / 2);
       const y0 = 116;
@@ -26410,7 +27314,7 @@ const Game = {
         drawText(ctx, String(i), ix + 8, y0 + 20, i === m.select.sel ? PAL.y : PAL.w, 1, 'center');
       }
       drawText(ctx, WORLDS[m.select.sel - 1].name, VW / 2, y0 + 36, PAL.w, 1, 'center');
-      drawText(ctx, 'Z GO   X CLOSE', VW / 2, y0 + 48, PAL.G, 1, 'center');
+      drawText(ctx, btnText('{jump} GO   {run} CLOSE'), VW / 2, y0 + 48, PAL.G, 1, 'center');
     }
     if (m.list) this.drawWorldList(ctx);
     if (m.msgT > 0 && !m.inv && !m.list) {
@@ -26493,22 +27397,26 @@ const Game = {
       drawText(ctx, 'PAUSED', VW / 2, 60, PAL.y, 2, 'center');
       // what this course hides, found or not (this run's finds count)
       if (LEVELS[this.levelKey]) this.drawChecklistStrip(ctx, courseChecklist(this.levelKey, this.save, { gems: this.runGems, finds: this.runFinds }), VW / 2, 34, 'center', true);
-      this.panel(ctx, VW / 2 - 52, 84, 104, 32, 0.92);
-      ['CONTINUE', 'EXIT TO MAP'].forEach((b, i) => {
+      // (TITLE SCREEN, the third line, moved what is under the panel down 12 px: dy)
+      const dy = 12;
+      this.panel(ctx, VW / 2 - 52, 84, 104, 32 + dy, 0.92);
+      ['CONTINUE', 'EXIT TO MAP', 'TITLE SCREEN'].forEach((b, i) => {
         const on = this.pauseSel === i;
         drawText(ctx, (on ? '> ' : '  ') + b, VW / 2 - 38, 90 + i * 12, on ? PAL.y : PAL.w);
       });
-      drawText(ctx, 'Z CHOOSE  ENTER BACK', VW / 2, 124, PAL.G, 1, 'center');
+      // TITLE SCREEN asks once more (updatePause)
+      if (this.pauseSure) drawText(ctx, btnText('QUIT TO TITLE? {jump} AGAIN'), VW / 2, 124 + dy, PAL.y, 1, 'center');
+      else drawText(ctx, btnText('{jump} CHOOSE  {start} BACK'), VW / 2, 124 + dy, PAL.G, 1, 'center');
       // the ready item in the pouch: its name and what it is for
       const ri = this.readyItem();
       if (ri) {
         const line = 'READY: ' + ITEM_NAMES[ri], lx = VW / 2 - (textWidth(line) + 18) / 2;
-        blit(ctx, art(ri, 0), lx, 134);
-        drawText(ctx, line, lx + 18, 139, PAL.Y);
-        drawText(ctx, ITEM_USE[ri] || '', VW / 2, 152, PAL.w, 1, 'center');
-      } else drawText(ctx, 'READY: NOTHING', VW / 2, 139, PAL.G, 1, 'center');
-      drawText(ctx, 'THE SATCHEL OPENS ON THE WORLD MAP', VW / 2, 166, PAL.G, 1, 'center');
-      drawText(ctx, 'M SOUND ' + (Sound.muted ? 'OFF' : 'ON'), VW / 2, 180, PAL.G, 1, 'center');
+        blit(ctx, art(ri, 0), lx, 134 + dy);
+        drawText(ctx, line, lx + 18, 139 + dy, PAL.Y);
+        drawText(ctx, ITEM_USE[ri] || '', VW / 2, 152 + dy, PAL.w, 1, 'center');
+      } else drawText(ctx, 'READY: NOTHING', VW / 2, 139 + dy, PAL.G, 1, 'center');
+      drawText(ctx, 'THE SATCHEL OPENS ON THE WORLD MAP', VW / 2, 166 + dy, PAL.G, 1, 'center');
+      drawText(ctx, (btn('mute') ? btn('mute') + ' SOUND ' : 'SOUND ') + (Sound.muted ? 'OFF' : 'ON'), VW / 2, 180 + dy, PAL.G, 1, 'center');
     }
   },
   // The satchel panel (world map only): SATCHEL_COLS x 4 slots, the ready item marked, the
@@ -26550,7 +27458,7 @@ const Game = {
     if (msg) name = msg;
     drawText(ctx, name, VW / 2, y0 + rows * 20 + 18, msg ? PAL.y : PAL.w, 1, 'center');
     if (cur) drawText(ctx, ITEM_USE[cur] || '', VW / 2, y0 + rows * 20 + 27, PAL.c, 1, 'center');  // what it is for
-    drawText(ctx, 'Z CHOOSE  Q/E READY  X CLOSE', VW / 2, y0 + h - 11, PAL.G, 1, 'center');
+    drawText(ctx, btnText('{jump} CHOOSE  {prev}/{next} READY  {run} CLOSE'), VW / 2, y0 + h - 11, PAL.G, 1, 'center');
     if (act && sel < SATCHEL_MAX) {
       const cx = x0 + 10 + (sel % cols) * 20, cy = y0 + 15 + Math.floor(sel / cols) * 20;
       // beside the chosen slot (left of it on the right half), above the name line
@@ -26588,7 +27496,8 @@ const Game = {
   // wooden hint signs (area.signs: tile x, y of the board's top-left, text)
   drawSigns(ctx, lv, camX, camY) {
     for (const sg of lv.area.signs || []) {
-      const w = textWidth(sg.text) + 8, x = sg.x * TILE - camX, y = sg.y * TILE - camY;
+      // ({button} names in a sign: the device the player used last, btnText)
+      const text = btnText(sg.text), w = textWidth(text) + 8, x = sg.x * TILE - camX, y = sg.y * TILE - camY;
       if (x > VW || x + w < 0) continue;
       ctx.fillStyle = PAL.B;
       ctx.fillRect(x + Math.floor(w / 2) - 1, y + 11, 3, Math.max(0, (lv.h - 2) * TILE - camY - (y + 11)));
@@ -26598,7 +27507,7 @@ const Game = {
       ctx.fillRect(x, y, w, 11);
       ctx.fillStyle = PAL.n;
       ctx.fillRect(x, y, w, 1);
-      drawText(ctx, sg.text, x + 4, y + 3, PAL.w);
+      drawText(ctx, text, x + 4, y + 3, PAL.w);
     }
   },
   drawBossBar(ctx) {
@@ -26637,7 +27546,7 @@ const Game = {
       drawText(ctx, next.name, VW / 2, 154, PAL.w, textWidth(next.name, 2) > VW - 8 ? 1 : 2, 'center');
       drawText(ctx, next.story, VW / 2, 178, PAL.G, 1, 'center');
     }
-    if (t > 60) drawText(ctx, 'PRESS Z', VW / 2, 200, PAL.w, 1, 'center');
+    if (t > 60) drawText(ctx, 'PRESS ' + btn('jump'), VW / 2, 200, PAL.w, 1, 'center');
   },
   drawHUD(ctx) {
     const s = this.save, p = this.player;
@@ -26666,8 +27575,15 @@ const Game = {
       drawText(ctx, { big: 'BIG', spark: 'SPARK', gale: 'GALE', fins: 'FINS', frostgem: 'FROST', stone: 'STONE', mallet: 'MALLET', burrow: 'BURROW' }[p.form] || p.form.toUpperCase(), 186, 3,
         { big: PAL.n, spark: PAL.o, gale: PAL.l, fins: PAL.c, frostgem: PAL.a, stone: PAL.G, mallet: PAL.z, burrow: PAL['e+'] }[p.form] || PAL.w);
     }
-    if (this.swapT > 0) drawText(ctx, 'SWAP ' + Math.ceil(this.swapT / 60), VW - 30, 15, PAL.a, 1, 'right');
-    else if (this.silverT > 0) drawText(ctx, 'SILVER ' + Math.ceil(this.silverT / 60), VW - 30, 15, PAL['G+'], 1, 'right');
+    // the switch clock (seconds left) on a dark panel; in its last SWITCH_WARN
+    // frames it blinks red and white with the ticks
+    const swT = this.swapT > 0 ? this.swapT : this.silverT;
+    if (swT > 0) {
+      const label = (this.swapT > 0 ? 'SWAP ' : 'SILVER ') + Math.ceil(swT / 60), tw = textWidth(label);
+      this.panel(ctx, VW - 33 - tw, 13, tw + 6, 11);
+      const warn = swT <= SWITCH_WARN && Math.floor(swT / 8) % 2 === 0;
+      drawText(ctx, label, VW - 30, 15, warn ? PAL.r : swT <= SWITCH_WARN ? PAL.w : this.swapT > 0 ? PAL.a : PAL['G+'], 1, 'right');
+    }
     // satchel ready box: a leather pouch under the bar; C / Select drops its item
     const rx = VW - 25, ry = 13, ri = this.readyItem();
     blit(ctx, satchelPouch(), rx, ry - 1);
@@ -26701,7 +27617,8 @@ const Game = {
       const sel = i === this.menuSel;
       drawText(ctx, (sel ? '> ' : '  ') + it, VW / 2 - 30, 126 + i * 12, sel ? PAL.y : PAL.w);
     });
-    drawText(ctx, 'CLEARED STAGES ARE KEPT', VW / 2, 172, PAL.G, 1, 'center');
+    // CONTINUE: the world starts over (resetWorld); TITLE SCREEN keeps the save as it is
+    drawText(ctx, this.menuSel === 0 ? 'CONTINUE: WORLD ' + this.save.world + ' STARTS OVER' : 'CLEARED STAGES ARE KEPT', VW / 2, 172, PAL.G, 1, 'center');
   },
   renderHut(ctx) {
     const h = this.hut;
@@ -26735,7 +27652,7 @@ const Game = {
       drawText(ctx, 'THE OLD HUT KEEPER MUTTERS:', VW / 2, 88, PAL.c, 1, 'center');
       rumor.forEach((line, i) => drawText(ctx, line, VW / 2, 98 + i * 9, PAL.G, 1, 'center'));
     }
-    if (h.opened >= 0 && h.t > 50) drawText(ctx, 'PRESS Z TO RETURN', VW / 2, VH - 20, PAL.w, 1, 'center');
+    if (h.opened >= 0 && h.t > 50) drawText(ctx, 'PRESS ' + btn('jump') + ' TO RETURN', VW / 2, VH - 20, PAL.w, 1, 'center');
   },
   // the epilogue pages (src/story.js); score, star gems and THANKS FOR PLAYING
   // follow the credits on THE END screen
@@ -27272,7 +28189,7 @@ Object.assign(Game, {
   // the label under the map for a panel node ('' for any other node)
   panelLabel(node) {
     const pn = this.mapPanel(node);
-    return pn ? PANEL_NAMES[pn.kind] + ' - PRESS Z' : '';
+    return pn ? PANEL_NAMES[pn.kind] + ' - PRESS ' + btn('jump') : '';
   },
   // the panels on the map (a new one grows out of the ground with sparkles)
   drawPanels(ctx, oy) {
@@ -27429,10 +28346,10 @@ Object.assign(Game, {
         drawText(ctx, 'NO MATCH...', VW / 2, my, PAL.G, 2, 'center');
         drawText(ctx, 'THE PANEL MOVES ON. BETTER LUCK NEXT TIME!', VW / 2, my + 16, PAL.w, 1, 'center');
       }
-      if (g.t > 60 && Math.floor(t / 20) % 2 === 0) drawText(ctx, 'PRESS Z TO RETURN', VW / 2, VH - 12, PAL.G, 1, 'center');
+      if (g.t > 60 && Math.floor(t / 20) % 2 === 0) drawText(ctx, 'PRESS ' + btn('jump') + ' TO RETURN', VW / 2, VH - 12, PAL.G, 1, 'center');
     } else {
       drawText(ctx, 'STOP ALL THREE STRIPS ON ONE PICTURE!', VW / 2, my, PAL.w, 1, 'center');
-      drawText(ctx, 'Z OR TAP: STOP THE ' + ['TOP', 'MIDDLE', 'BOTTOM', 'BOTTOM'][g.next] + ' STRIP', VW / 2, my + 12, PAL.G, 1, 'center');
+      drawText(ctx, btn('jump') + ' OR TAP: STOP THE ' + ['TOP', 'MIDDLE', 'BOTTOM', 'BOTTOM'][g.next] + ' STRIP', VW / 2, my + 12, PAL.G, 1, 'center');
     }
   },
   // one strip: the pictures' k-th bands side by side, wrapped, clipped to the window
@@ -27591,7 +28508,7 @@ Object.assign(Game, {
     } else if (g.msg) l2 = '';
     drawText(ctx, l1, VW / 2, my + 5, g.phase === 'over' || g.msg ? PAL.Y : PAL.w, 1, 'center');
     if (l2) drawText(ctx, l2, VW / 2, my + 15, PAL.G, 1, 'center');
-    const hint = g.phase === 'over' ? (g.t > 50 && Math.floor(t / 20) % 2 === 0 ? 'PRESS Z TO RETURN' : '') : 'ARROWS PICK  Z TURN  OR TAP A CARD';
+    const hint = g.phase === 'over' ? (g.t > 50 && Math.floor(t / 20) % 2 === 0 ? 'PRESS ' + btn('jump') + ' TO RETURN' : '') : btnText('{move} PICK  {jump} TURN  OR TAP A CARD');
     if (hint) drawText(ctx, hint, VW / 2, VH - 14, PAL.G, 1, 'center');
   },
 
@@ -27801,68 +28718,89 @@ function mapFeatProblems() {
 // once per game (save.found[course].mist, also the completion tracker's 'mist'),
 // a coin after that. Picked up in a course it goes into the satchel (a full
 // satchel: it waits for the next map visit, keepItem / mapPendingIn). Three kinds
-// of hiding place, each in three worlds; dir -1 mirrors the place:
-//   steps: two hidden blocks lead up to an empty stone ledge high over the
-//          ground; an invisible block over the ledge holds the Mist Puff
-//   room:  two hidden blocks lead up to a floating ledge with a log; the log
-//          goes down into a small cloud room ('mist' area) whose block holds the
-//          Mist Puff; the room's far log brings Kip back to the ledge
-//   vine:  an invisible block over a tuft of grass grows a vine; it climbs into
-//          the cloud room, whose far log brings Kip back down onto a small ledge
-// The place is found in the built course (a flat stretch of ground with open sky
-// over it, no foe, prop or sign near it, nearest to `at` of the way), so it
-// follows any change of the course layout; mistCloudProblems() reports a course
-// where none fits. The courses' own data (src/course.js) is not changed: the
-// main area's build gets the place on top (MIST_SPOTS), and the Super NES
-// export (which does not load this file) keeps the courses as they are.
+// of hiding place, each in three worlds:
+//   ledge: an invisible block over a high ledge holds the Mist Puff
+//   room:  a log on a high ledge goes down into a small cloud room ('mist'
+//          area) whose block holds the Mist Puff; the room's far log brings
+//          Kip back up out of the same log
+//   vine:  an invisible block over a lone floor ornament grows a vine; it
+//          climbs into the cloud room, whose far log brings Kip back down out
+//          of a log stub further along the course
+// The place is found in the built course (MIST_SPOTS): for a ledge or a room
+// the highest ledge with room over it nearest to `at` of the way (within `span`
+// tiles), for a vine the open ground under open sky nearest to it; never next to
+// a foe, a prop or a sign. So it follows a change of the course layout, and
+// tests/sim.js checks that small Kip still reaches it (auditCourse);
+// mistCloudProblems() reports a course where nothing fits. The courses' own data
+// (src/course.js) is not changed: the main area's build gets the place on top,
+// and the Super NES export (which does not load this file) keeps the courses.
 const MIST_CLOUDS = {
-  1: { course: '1-5', style: 'steps', at: 0.6 },
+  1: { course: '1-5', style: 'ledge', at: 0.6 },
   2: { course: '2-5', style: 'room', at: 0.45 },
   3: { course: '3-2', style: 'vine', at: 0.7 },
-  4: { course: '4-5', style: 'steps', at: 0.35, dir: -1 },
-  5: { course: '5-5', style: 'room', at: 0.7, dir: -1 },
-  6: { course: '6-3', style: 'vine', at: 0.4 },
-  7: { course: '7-3', style: 'steps', at: 0.8 },
+  4: { course: '4-3', style: 'ledge', at: 0.45 },
+  5: { course: '5-8', style: 'room', at: 0.5 },
+  6: { course: '6-5', style: 'vine', at: 0.5 },
+  7: { course: '7-5', style: 'ledge', at: 0.6 },
   8: { course: '8-3', style: 'room', at: 0.3 },
-  9: { course: '9-5', style: 'vine', at: 0.55, dir: -1 },
+  9: { course: '9-5', style: 'vine', at: 0.55 },
 };
 // ξ hidden block with the Mist Puff, ς block with the Mist Puff (cloud rooms),
 // ϟ hidden block with a vine
 Object.assign(CHAR_TILE, { 'ξ': T.HIDDEN, 'ς': T.QBLOCK, 'ϟ': T.HIDDEN });
 Object.assign(CHAR_CONTENT, { 'ξ': 'mist', 'ς': 'mist', 'ϟ': 'vine' });
-const MIST_W = 13; // the stretch of ground a place takes (tiles)
-const MIST_SPOTS = {}; // world -> { course, style, dir, x, gy, tags, block: { area, x, y } }
+const MIST_SPAN = 60; // how far from `at` a place may be (tiles)
+const MIST_SPOTS = {}; // world -> { world, course, style, x, y, tags, block: { area, x, y } }
 const MIST_PROBLEMS = [];
 // the world whose Mist Puff hides in course key (0: none)
 function mistWorldOf(key) {
   for (const [w, M] of Object.entries(MIST_CLOUDS)) if (M.course === key) return +w;
   return 0;
 }
-// a flat stretch of MIST_W tiles in built area b: ground at the same row, open
-// sky over it, no prop, foe or sign within 3 tiles; the one nearest to at * w
-function mistSpot(b, at, signs) {
-  const cols = [];
-  for (let x = 0; x < b.w; x++) {
-    let g = -1;
-    for (let y = 0; y < b.h; y++) if (b.rows[y][x] !== '.') { g = y; break; }
-    cols.push(g >= 10 && b.rows[g][x] === '#' ? g : -1);
-  }
+// A place in built area b (style of MIST_CLOUDS) nearest to column at * b.w:
+//   ledge / room: { x, y } a tile Kip stands on (a stone, brick or cloud top) at
+//     least 4 tiles over the bottom ground, 4 free rows over it and its
+//     neighbours (a room: x and x + 1, for the log), the highest first
+//   vine: { x, y, sx, sy } ground at (x, y) with open sky up to the top (the
+//     vine) and free rows beside it, and ground for the log stub at (sx, sy),
+//     4 to 40 tiles further on
+function mistSpot(b, style, at, signs) {
+  const air = (x, y) => y >= 0 && x >= 0 && x < b.w && b.rows[y][x] === '.';
+  const stand = (x, y) => '#XB='.includes(b.rows[y][x]);
   const busy = new Set();
   for (const e of b.extra) {
-    const x0 = Math.floor(e.x !== undefined ? e.x : e.x0 !== undefined ? e.x0 : -99), x1 = Math.ceil(e.x1 !== undefined ? e.x1 : x0 + (e.range || 0) + 2);
-    for (let x = x0 - 3; x <= x1 + 3; x++) busy.add(x);
+    if (e.type === 'foe') { for (let x = Math.floor(e.x) - 1; x <= Math.ceil(e.x) + 1; x++) busy.add(x); continue; }
+    const x0 = Math.floor(e.x !== undefined ? e.x : e.x0 !== undefined ? e.x0 : -99), x1 = Math.ceil(e.x1 !== undefined ? e.x1 : x0 + (e.range || 0) + 1);
+    for (let x = x0 - 2; x <= x1 + 2; x++) busy.add(x);
   }
-  for (const s of signs || []) for (let x = s.x - 3; x <= s.x + 3; x++) busy.add(x);
-  const fits = (x) => {
-    if (x < 8 || x + MIST_W + 8 > b.w || cols[x] < 0) return false;
-    for (let k = -1; k <= MIST_W; k++) if (cols[x + k] !== cols[x] || busy.has(x + k)) return false;
-    return true;
-  };
-  const want = Math.round(at * b.w);
-  for (let d = 0; d < b.w; d++) {
-    for (const x of [want + d, want - d]) if (fits(x)) return { x, gy: cols[x] };
+  for (const s of signs || []) for (let x = s.x - 2; x <= s.x + 2; x++) busy.add(x);
+  const free = (x, y0, y1) => { for (let y = y0; y <= y1; y++) if (!air(x, y)) return false; return !busy.has(x); };
+  const ground = (x) => { for (let y = b.h - 1; y > 0; y--) if (b.rows[y][x] === '#' && b.rows[y - 1][x] !== '#') return y; return -1; };
+  const want = Math.round(at * b.w), out = [];
+  for (let x = Math.max(10, want - MIST_SPAN); x <= Math.min(b.w - 20, want + MIST_SPAN); x++) {
+    if (style === 'vine') {
+      const y = ground(x);
+      if (y < 6 || !free(x, 0, y - 1) || !free(x - 1, y - 5, y - 1) || !free(x + 1, y - 5, y - 1) || ground(x - 1) !== y || ground(x + 1) !== y) continue;
+      for (let sx = x + 4; sx <= x + 40 && sx < b.w - 12; sx++) {
+        const sy = ground(sx);
+        if (sy > 4 && ground(sx + 1) === sy && free(sx, sy - 3, sy - 1) && free(sx + 1, sy - 3, sy - 1) && free(sx - 1, sy - 3, sy - 1) && free(sx + 2, sy - 3, sy - 1)) {
+          out.push({ x, y, sx, sy, d: Math.abs(x - want) });
+          break;
+        }
+      }
+      continue;
+    }
+    const xs = style === 'room' ? [x, x + 1] : [x];
+    for (let y = 5; y < b.h - 1; y++) {
+      if (!xs.every((c) => stand(c, y) && free(c, y - 4, y - 1)) || !free(xs[0] - 1, y - 4, y - 1) || !free(xs[xs.length - 1] + 1, y - 4, y - 1)) continue;
+      const g = Math.max(...xs.map(ground));
+      if (g < 0 || g - y < 4) continue;
+      out.push({ x, y, d: y * 1000 + Math.abs(x - want) });
+      break;
+    }
   }
-  return null;
+  out.sort((p, q) => p.d - q.d);
+  return out[0] || null;
 }
 // warp log digits no area of course L uses yet
 function mistTags(L) {
@@ -27876,32 +28814,18 @@ function mistTags(L) {
 }
 // the place itself, on top of the built main area (P = MIST_SPOTS[w])
 function mistPlace(b, P) {
-  const g = P.gy, X = (dx) => (P.dir < 0 ? P.x + MIST_W - 1 - dx : P.x + dx);
-  // a log is two tiles wide: its left tile, mirrored
-  const tubeX = (dx) => (P.dir < 0 ? X(dx + 1) : X(dx));
-  if (P.style === 'steps') {
-    b.set(X(2), g - 1, 'q');
-    b.set(X(2), g - 3, 'H');
-    b.set(X(5), g - 6, 'H');
-    for (let dx = 7; dx <= 9; dx++) b.set(X(dx), g - 7, 'X');
-    b.set(X(8), g - 10, 'ξ');
-  } else if (P.style === 'room') {
-    b.set(X(2), g - 1, 'q');
-    b.set(X(2), g - 3, 'H');
-    b.set(X(5), g - 6, 'H');
-    for (let dx = 7; dx <= 10; dx++) b.set(X(dx), g - 6, 'X');
-    b.tube(tubeX(8), g - 7, P.tags.in, g - 7);
-  } else {
-    b.set(X(4), g - 1, 'q');
-    b.set(X(4), g - 4, 'ϟ');
-    for (let dx = 8; dx <= 11; dx++) b.set(X(dx), g - 5, 'X');
-    b.tube(tubeX(9), g - 6, P.tags.back, g - 6);
+  if (P.style === 'ledge') b.set(P.x, P.y - 3, 'ξ');
+  else if (P.style === 'room') b.tube(P.x, P.y - 1, P.tags.in, P.y - 1);
+  else {
+    b.set(P.x, P.y - 1, 'q');
+    b.set(P.x, P.y - 4, 'ϟ');
+    b.tube(P.sx, P.sy - 1, P.tags.back, P.sy - 1);
   }
 }
 // the cloud room: Kip comes out of log `arrive` (or climbs in on the vine at the
 // left end), cloud steps up to the block with the Mist Puff, log `exit` at the end
 function mistRoom(b, P) {
-  const w = b.w, gy = b.h - 2, k = P.world % 3;
+  const w = b.w, gy = b.h - 2, k = Math.floor((P.world - 1) / 3) % 3;
   b.ground(0, w - 1);
   if (P.tags.arrive) b.tube(2, gy - 2, P.tags.arrive, gy - 1);
   b.put(6, gy - 2, 'ooo');
@@ -27921,12 +28845,13 @@ function mistRoom(b, P) {
     if (M.style === 'vine' && L.areas.main.vineTo) { MIST_PROBLEMS.push(`${name}: its main area has a vine already`); continue; }
     const A = L.areas.main, b0 = new AreaBuilder(A.w, A.h || 14);
     A.build(b0);
-    const spot = mistSpot(b0, M.at, A.signs);
+    const spot = mistSpot(b0, M.style, M.at, A.signs);
     const free = mistTags(L);
-    if (!spot) { MIST_PROBLEMS.push(`${name}: no flat stretch of ${MIST_W} tiles with open sky`); continue; }
+    if (!spot) { MIST_PROBLEMS.push(`${name}: no place for a ${M.style} within ${MIST_SPAN} tiles of ${M.at} of the way`); continue; }
     if (free.length < 3) { MIST_PROBLEMS.push(`${name}: out of warp log tags`); continue; }
-    const P = MIST_SPOTS[w] = { world: w, course: M.course, style: M.style, dir: M.dir || 1, x: spot.x, gy: spot.gy, tags: {} };
-    if (M.style !== 'steps') {
+    const P = MIST_SPOTS[w] = Object.assign({ world: w, course: M.course, style: M.style, tags: {} }, spot);
+    delete P.d;
+    if (M.style !== 'ledge') {
       const room = { w: 32, theme: w % 2 ? 'sky' : 'sky:night', music: 'sky', build(b) { mistRoom(b, P); } };
       if (M.style === 'room') {
         P.tags = { in: free[0], arrive: free[1], exit: free[2] };
@@ -27941,7 +28866,7 @@ function mistRoom(b, P) {
     }
     const orig = A.build;
     A.build = function (b) { orig.call(this, b); mistPlace(b, P); };
-    P.block = M.style === 'steps' ? { area: 'main', x: P.dir < 0 ? P.x + MIST_W - 9 : P.x + 8, y: P.gy - 10 } : { area: 'mist', x: 16 + (w % 3), y: 3 };
+    P.block = M.style === 'ledge' ? { area: 'main', x: P.x, y: P.y - 3 } : { area: 'mist', x: 16 + (Math.floor((w - 1) / 3) % 3), y: 3 };
   }
 })();
 // what is wrong with the Mist Puff places (empty when all is well; tests/sim.js)
@@ -27952,7 +28877,7 @@ function mistCloudProblems() {
     if (!M) { out.push(`World ${w} has no Mist Puff`); continue; }
     if (!P) continue;
     if (parseInt(M.course, 10) !== w) out.push(`W${w} Mist Puff: ${M.course} is not a course of World ${w}`);
-    const at = findInArea(M.course, P.block.area, P.style === 'steps' ? 'ξ' : 'ς');
+    const at = findInArea(M.course, P.block.area, P.style === 'ledge' ? 'ξ' : 'ς');
     if (!at || at.x !== P.block.x || at.y !== P.block.y) out.push(`W${w} Mist Puff: its block is not where MIST_SPOTS says`);
     if (!WORLDS[w - 1] || !Object.values(WORLDS[w - 1].nodes).includes(M.course)) out.push(`W${w} Mist Puff: ${M.course} is not on the map`);
   }
@@ -27963,14 +28888,16 @@ function mistCloudSecrets() {
   const out = [];
   for (const [ws, P] of Object.entries(MIST_SPOTS)) {
     const key = P.course, at = { x: P.x, w: LEVELS[key].areas.main.w };
-    const side = P.dir < 0 ? 'up and to the left' : 'up and to the right';
+    // the floor ornament of the course's theme (the 'q' tile) marks the vine
+    const deco = String(((THEMES[LEVELS[key].areas.main.theme] || {}).deco) || 'none').replace(/([A-Z])/g, ' $1').toLowerCase();
+    const mark = deco === 'none' ? 'nothing' : /grass/.test(deco) ? 'tuft of grass' : deco;
     out.push({
       world: +ws, kind: 'mist-cloud', name: 'MIST PUFF', course: key,
-      hint: { steps: 'AN EMPTY LEDGE IN THE SKY IS NOT EMPTY.', room: 'A LOG FLOATS WHERE NO STEPS LEAD.', vine: 'A TUFT OF GRASS UNDER EMPTY SKY.' }[P.style],
+      hint: { ledge: 'EVEN THE HIGHEST LEDGE HAS SOMETHING OVER IT.', room: 'A LOG WAITS WHERE FEW CLIMB.', vine: mark === 'nothing' ? 'JUMP UNDER OPEN SKY.' : `A LONE ${mark.toUpperCase()} UNDER OPEN SKY.` }[P.style],
       how: `In ${key} ${LEVELS[key].name}, ${wayThrough(at)}, ` + {
-        steps: `a lone tuft of grass grows on open ground under a high, empty stone ledge. Jump under the air over the tuft: a hidden block appears. Bump out a second one ${side}, climb onto the ledge and jump straight up from its middle: an invisible block gives the Mist Puff.`,
-        room: `a lone tuft of grass grows on open ground under a floating ledge with a log. Jump under the air over the tuft: a hidden block appears. Bump out a second one ${side}, climb onto the ledge and go down the log into a cloud room: climb the cloud steps and bump the block at the top for the Mist Puff. The log at the far end brings Kip back to the ledge.`,
-        vine: 'a lone tuft of grass grows on open ground near a small floating ledge. Jump under the air over the tuft: an invisible block grows a vine. Climb it to a cloud room: climb the cloud steps and bump the block at the top for the Mist Puff. The log at the far end brings Kip back down onto the ledge.',
+        ledge: `climb onto a high ledge (tile ${P.x}) and jump straight up from it: an invisible block gives the Mist Puff.`,
+        room: `a log stands on a high ledge (tile ${P.x}). Climb to it and go down the log into a cloud room: climb the cloud steps and bump the block at the top for the Mist Puff. The log at the far end brings Kip back up out of the same log.`,
+        vine: `a lone little ${mark} stands on open ground (tile ${P.x}). Jump straight up over it: an invisible block grows a vine. Climb it to a cloud room: climb the cloud steps and bump the block at the top for the Mist Puff. The log at the far end brings Kip back down out of a log stub further along.`,
       }[P.style] + ' The Mist Puff floats down and goes into the satchel (one per game; the block gives a coin after that). Used on the world map while Kip stands on a course he has not cleared, it lets him walk on past that course once; not a fortress, an airship or a castle.',
     });
   }
@@ -28018,7 +28945,7 @@ function mapFeatSecrets() {
     const does = {
       cracker: 'Use it (WEAR in the map satchel) while Kip stands on a node within three cells of a map boulder: the boulder breaks and a hut stands under it.',
       flute: `Use it on the map: every thorn patrol of that map falls asleep for ${PATROLS.sleep} courses and lets Kip walk past.`,
-      mist: 'Use it on the map while Kip stands on a course he has not cleared: he may walk on past it once (the course stays uncleared).',
+      mist: 'Use it on the map while Kip stands on a course he has not cleared: he may walk on past it once to the next node (the course stays uncleared; not a fortress, an airship or a castle). Every world also hides one in a course (see Mist cloud).',
       mooring: 'When Kip loses a life in an airship, the airship flies off to another spot of the road nearby. Use the hook on the map of that world: the airship stays put for good.',
     }[it];
     out.push({
@@ -28297,10 +29224,10 @@ function mapEventLevel(kind, w, f) {
     const n = MapFeat.byId(node);
     if (!n) return orig.call(this, node);
     const f = n.f, s = this.save, hut = featHut(s.world, f);
-    if (f.kind === 'shrine') return f.color.toUpperCase() + ' SHRINE' + ((s.shrines || {})[f.color] ? ' (LIT)' : ' - PRESS Z');
-    if (f.kind === 'tunnel') return 'ROOT TUNNEL - PRESS Z';
-    if (f.kind === 'cannon') return 'SWIFT CANNON - PRESS Z';
-    if (hut) return (f.kind === 'lucky' ? 'LUCKY HUT' : 'ROCK HUT') + ((s.mapHuts || {})[hut.key] ? ' (EMPTY)' : ' - PRESS Z');
+    if (f.kind === 'shrine') return f.color.toUpperCase() + ' SHRINE' + ((s.shrines || {})[f.color] ? ' (LIT)' : ' - PRESS ' + btn('jump'));
+    if (f.kind === 'tunnel') return 'ROOT TUNNEL - PRESS ' + btn('jump');
+    if (f.kind === 'cannon') return 'SWIFT CANNON - PRESS ' + btn('jump');
+    if (hut) return (f.kind === 'lucky' ? 'LUCKY HUT' : 'ROCK HUT') + ((s.mapHuts || {})[hut.key] ? ' (EMPTY)' : ' - PRESS ' + btn('jump'));
     return '';
   });
   // Z on an overlay node
@@ -28704,13 +29631,15 @@ Object.assign(Game, {
     g.bumpAbove(tx, ty);
     return true;
   });
-  // the puff floats down slowly, swaying, and settles on the floor
+  // the puff drifts away from Kip (turning at walls), sinks slowly, swaying,
+  // and settles on the floor: off its block, down where Kip can catch it
   wrap(Item.prototype, 'update', function (orig) {
     if (this.kind !== 'mist' || this.emergeT > 0) return orig.call(this);
     this.t++;
-    this.vx = Math.sin(this.t * 0.05) * 0.5;
+    this.vx = this.facing * 0.4 + Math.sin(this.t * 0.05) * 0.3;
     this.vy = 0.45;
     const r = this.lv.move(this);
+    if ((r.left && this.facing < 0) || (r.right && this.facing > 0)) this.facing = -this.facing;
     if (r.down) this.vy = 0;
     if (this.t % 10 === 0) this.game.sparkle(this.x + rand(0, 14), this.y + rand(4, 14), '#e6f8ff');
     this.offscreenDead();
@@ -28900,12 +29829,17 @@ Object.assign(Game, {
   },
   renderPress(ctx) {
     this.renderTitleBg(ctx);
+    // a touch screen (the on-screen controls of src/touch.js, or a tap so far) says TAP
+    const touch = Input.device === 'touch' || (typeof TouchPad !== 'undefined' && TouchPad.active);
     if (Math.floor(this.frame / 30) % 2 === 0) {
       this.panel(ctx, VW / 2 - 60, 84, 120, 22);
-      drawText(ctx, 'PRESS ANY KEY', VW / 2, 88, PAL.y, 1, 'center');
-      drawText(ctx, 'OR CLICK / TAP', VW / 2, 97, PAL.w, 1, 'center');
+      if (touch) drawText(ctx, 'TAP TO START', VW / 2, 92, PAL.y, 1, 'center');
+      else {
+        drawText(ctx, 'PRESS ANY KEY', VW / 2, 88, PAL.y, 1, 'center');
+        drawText(ctx, 'OR CLICK / TAP', VW / 2, 97, PAL.w, 1, 'center');
+      }
     }
-    drawText(ctx, 'SOUND STARTS WITH YOUR FIRST KEY', VW / 2, 130, PAL.w, 1, 'center');
+    drawText(ctx, touch ? 'SOUND STARTS WITH YOUR FIRST TAP' : 'SOUND STARTS WITH YOUR FIRST KEY', VW / 2, 130, PAL.w, 1, 'center');
   },
 
   // ---- secret codes ----------------------------------------------------------
@@ -28919,7 +29853,7 @@ Object.assign(Game, {
       if (!Input.pressed(btn)) continue;
       this.codeBuf.push(name);
       if (this.codeBuf.length > 16) this.codeBuf.shift();
-      for (const c of CODES) {
+      for (const c of ALL_CODES) {
         const n = c.seq.length, buf = this.codeBuf;
         if (buf.length >= n && c.seq.every((b, i) => buf[buf.length - n + i] === b)) done = c;
       }
@@ -28928,7 +29862,7 @@ Object.assign(Game, {
     if (done) {
       this.codeBuf = [];
       this.codes[done.id] = true;
-      this.codeMsg = done.name + ' ON';
+      this.codeMsg = done.msg || done.name + ' ON';
       this.codeMsgT = 180;
       Sound.sfx('oneup');
       return { done, busy: true };
@@ -28937,7 +29871,7 @@ Object.assign(Game, {
     let busy = false;
     for (let len = 2; len <= buf.length && !busy; len++) {
       const tail = buf.slice(buf.length - len);
-      busy = CODES.some((c) => c.seq.length >= len && tail.every((b, i) => c.seq[i] === b));
+      busy = ALL_CODES.some((c) => c.seq.length >= len && tail.every((b, i) => c.seq[i] === b));
     }
     return { done: null, busy };
   },
@@ -28956,7 +29890,62 @@ Object.assign(Game, {
     return s;
   },
   activeCodeNames() {
-    return CODES.filter((c) => this.codes[c.id]).map((c) => c.name);
+    return ALL_CODES.filter((c) => this.codes[c.id]).map((c) => c.name);
+  },
+
+  // ---- ITEM PICKER (secret code, BROWSER_CODES in src/codes.js) ----------------
+  // In the map satchel, C / Select opens a list of every item kind; the chosen
+  // one goes into the satchel slot under the cursor (an empty slot adds it).
+  // Without the code C / Select in the satchel does nothing, as before.
+  pickerKinds() {
+    const kinds = [...Object.keys(ITEM_IDS), ...MAP_ONLY_ITEMS, ...(typeof MAP_ITEMS !== 'undefined' ? Object.keys(MAP_ITEMS) : [])];
+    return kinds.filter((k, i) => kinds.indexOf(k) === i && ITEM_NAMES[k]);
+  },
+  // Called first by updateInventory: true while the picker has the input.
+  updateItemPicker() {
+    const m = this.map, s = this.save;
+    if (!m.pick) {
+      if (!this.codes.itempicker || m.act || !Input.pressed('drop')) return false;
+      m.pick = { sel: 0 };
+      Sound.sfx('select');
+      return true;
+    }
+    const kinds = this.pickerKinds(), cols = SATCHEL_COLS, rows = Math.ceil(kinds.length / cols), P = m.pick;
+    if (Input.pressed('run') || Input.pressed('drop') || Input.pressed('start')) { m.pick = null; Sound.sfx('select'); return true; }
+    let r = Math.floor(P.sel / cols), c = P.sel % cols;
+    if (Input.pressed('left') || Input.pressed('right')) c = (c + (Input.pressed('left') ? cols - 1 : 1)) % cols;
+    else if (Input.pressed('up') || Input.pressed('down')) r = (r + (Input.pressed('up') ? rows - 1 : 1)) % rows;
+    if (r * cols + c !== P.sel) { P.sel = Math.min(r * cols + c, kinds.length - 1); Sound.sfx('select'); }
+    if (Input.pressed('jump')) {
+      const kind = kinds[P.sel];
+      if (m.sel < s.items.length) s.items[m.sel] = kind;
+      else { s.items.push(kind); m.sel = s.items.length - 1; }
+      m.pick = null;
+      this.mapMsg('INTO SATCHEL: ' + ITEM_NAMES[kind]);
+      Sound.sfx('confirm');
+      Store.save(s);
+    }
+    return true;
+  },
+  // Drawn over the map satchel (drawSatchel at y0): the list while it is open.
+  drawItemPicker(ctx, y0) {
+    const P = this.map && this.map.pick;
+    if (!P) return;
+    const kinds = this.pickerKinds(), cols = SATCHEL_COLS, rows = Math.ceil(kinds.length / cols);
+    const w = cols * 20 + 20, x0 = Math.floor((VW - w) / 2), h = rows * 20 + 40, y = y0 + 18;
+    this.panel(ctx, x0, y, w, h, 0.97);
+    drawText(ctx, 'ITEM PICKER', x0 + 6, y + 4, PAL.Y);
+    drawText(ctx, 'FOR SLOT ' + (this.map.sel + 1), x0 + w - 6, y + 4, PAL.c, 1, 'right'); // (the slot under the cursor)
+    kinds.forEach((k, i) => {
+      const cx = x0 + 10 + (i % cols) * 20, cy = y + 14 + Math.floor(i / cols) * 20;
+      ctx.fillStyle = i === P.sel ? PAL.y : PAL.K;
+      ctx.fillRect(cx - 1, cy - 1, 20, 20);
+      ctx.fillStyle = i === P.sel ? PAL.k : 'rgba(27,20,41,0.95)';
+      ctx.fillRect(cx, cy, 18, 18);
+      blit(ctx, art(k, i === P.sel ? Math.floor(this.frame / 8) % 4 : 0), cx + 1, cy + 1);
+    });
+    drawText(ctx, ITEM_NAMES[kinds[P.sel]] || '', VW / 2, y + rows * 20 + 16, PAL.w, 1, 'center');
+    drawText(ctx, btnText('{jump} PUT IN SLOT  {run} BACK'), VW / 2, y + h - 11, PAL.G, 1, 'center');
   },
 
   // ---- level select ----------------------------------------------------------
@@ -29016,12 +30005,13 @@ Object.assign(Game, {
       const tag = this.courseTag(k);
       if (tag) drawText(ctx, tag, VW - 24, y, tag === 'SECRET' || tag === 'GONDOLA' ? PAL.Y : PAL.G, 1, 'right');
     });
-    drawText(ctx, 'LEFT/RIGHT WORLD  UP/DOWN COURSE  Z PLAY  X BACK', VW / 2, VH - 18, PAL.G, 1, 'center');
+    drawText(ctx, btnText('LEFT/RIGHT WORLD  UP/DOWN COURSE  {jump} PLAY  {run} BACK'), VW / 2, VH - 18, PAL.G, 1, 'center');
   },
 
   // ---- completion tracker (rules in src/secrets.js) ------------------------------
   // a secret found on this run: quake, power (a hidden power-up), vault, heaven,
-  // nook, horn, bell; finishLevel keeps them in save.found (not in a demo)
+  // nook, horn, bell, egg (a Lumo egg in a hidden block); finishLevel keeps them
+  // in save.found (not in a demo)
   noteFind(kind) {
     if (this.runFinds && !this.demo) this.runFinds.add(kind);
   },
@@ -29081,7 +30071,8 @@ Object.assign(Game, {
     const s = this.save, w = s.world, nodeOf = {};
     for (const [ch, k] of Object.entries(WorldMap.keys)) nodeOf[k] = ch;
     const list = Object.keys(LEVELS).filter((k) => parseInt(k, 10) === w && !zoneOf(k) && nodeOf[k]).sort((a, b) => courseOrder(a) - courseOrder(b));
-    const rows = list.length, x0 = 10, y0 = 16, h = Math.min(VH - y0 - 18, 26 + rows * 9);
+    // (one more line under the list: TITLE SCREEN, updateWorldList)
+    const rows = list.length, x0 = 10, y0 = 16, h = Math.min(VH - y0 - 18, 36 + rows * 9), m = this.map;
     this.panel(ctx, x0, y0, VW - 20, h, 0.94);
     const wp = worldProgress(w, s); // (courses, the hidden hut, a Wayfarers' Rest visit)
     drawText(ctx, 'WORLD ' + w + '  ' + worldPercent(w, s) + '%  (' + wp.got + '/' + wp.total + ')', VW / 2, y0 + 4, PAL.y, 1, 'center');
@@ -29094,7 +30085,23 @@ Object.assign(Game, {
       drawText(ctx, hidden ? '???' : k + ' ' + LEVELS[k].name, x0 + 14, y, hidden ? PAL.g : b === 3 ? PAL.y : PAL.w);
       if (!hidden) items.forEach((it, j) => drawText(ctx, it.got ? TRACK_ICONS[it.id] : '?', VW - 20 - 6 - (items.length - j) * 6, y, it.got ? (it.id === 'gem' ? PAL.a : PAL.y) : PAL.g));
     });
-    drawText(ctx, 'C / Z CLOSE', VW / 2, y0 + h - 9, PAL.G, 1, 'center');
+    drawText(ctx, !m.listTitle ? '  TITLE SCREEN' : m.listSure ? btnText('> QUIT TO TITLE? {jump} AGAIN') : '> TITLE SCREEN', VW / 2, y0 + h - 20, m.listTitle ? PAL.y : PAL.w, 1, 'center');
+    drawText(ctx, btnText(m.listTitle ? '{jump} CHOOSE  {drop} CLOSE  UP: LIST' : '{drop} / {jump} CLOSE  DOWN: TITLE SCREEN'), VW / 2, y0 + h - 9, PAL.G, 1, 'center');
+  },
+  // the world checklist's keys (updateMap): C, X, Enter or Z close it; up / down
+  // choose the TITLE SCREEN line under the list, where Z asks once (QUIT TO
+  // TITLE? Z AGAIN), then stores the save and goes back to the title screen
+  updateWorldList() {
+    const m = this.map;
+    if (Input.pressed('up') || Input.pressed('down')) { m.listTitle = !m.listTitle; m.listSure = false; Sound.sfx('select'); return; }
+    if (m.listTitle && Input.pressed('jump')) {
+      if (!m.listSure) { m.listSure = true; Sound.sfx('select'); return; }
+      Store.save(this.save);
+      Sound.sfx('confirm');
+      this.transition(() => { m.list = false; m.listTitle = false; m.listSure = false; this.quitToTitle(); });
+      return;
+    }
+    if (Input.pressed('drop') || Input.pressed('run') || Input.pressed('start') || Input.pressed('jump')) { m.list = false; m.listTitle = false; m.listSure = false; Sound.sfx('select'); }
   },
 
   // ---- unlocks (UNLOCKS in src/secrets.js, Unlocks in src/game.js) ---------------
@@ -29150,7 +30157,7 @@ Object.assign(Game, {
     const lines = this.wrapLines(Unlocks.has(u.id) ? u.what.toUpperCase() : where, VW - 40);
     lines.slice(0, 3).forEach((l, i) => drawText(ctx, l, 20, 150 + i * 10, Unlocks.has(u.id) ? PAL.w : PAL.G));
     if (U.noteT > 0) drawText(ctx, U.note, VW / 2, 184, PAL.r, 1, 'center');
-    drawText(ctx, 'UP/DOWN CHOOSE  Z USE  X BACK', VW / 2, VH - 18, PAL.G, 1, 'center');
+    drawText(ctx, btnText('UP/DOWN CHOOSE  {jump} USE  {run} BACK'), VW / 2, VH - 18, PAL.G, 1, 'center');
   },
   // words into lines of at most w pixels
   wrapLines(text, w) {
@@ -29208,7 +30215,7 @@ Object.assign(Game, {
       }
     } else blit(ctx, heroSprite(true, 'stand', 0, pal, null), 194, 104 - 30);
     drawText(ctx, M.playing ? 'NOW PLAYING: ' + this.songTitle(M.playing) : 'NOTHING PLAYING', VW / 2, 156, M.playing ? PAL.w : PAL.G, 1, 'center');
-    drawText(ctx, 'UP/DOWN SONG  Z PLAY  Q STOP  X BACK', VW / 2, VH - 18, PAL.G, 1, 'center');
+    drawText(ctx, btnText('UP/DOWN SONG  {jump} PLAY  {prev} STOP  {run} BACK'), VW / 2, VH - 18, PAL.G, 1, 'center');
   },
 
   // ---- sound test ------------------------------------------------------------
@@ -29250,7 +30257,7 @@ Object.assign(Game, {
     drawText(ctx, 'EFFECT ' + pad(S.fx + 1, 2) + '/' + pad(S.fxs.length, 2), 24, 84, PAL.G);
     drawText(ctx, '^ ' + S.fxs[S.fx].toUpperCase() + ' v', VW / 2, 96, PAL.Y, 2, 'center');
     drawText(ctx, S.playing ? 'NOW PLAYING: ' + this.songTitle(S.playing) : 'NOTHING PLAYING', VW / 2, 130, S.playing ? PAL.w : PAL.G, 1, 'center');
-    drawText(ctx, 'E RIDE LAYER: ' + (Sound.riding ? 'ON' : 'OFF'), VW / 2, 140, Sound.riding ? PAL.y : PAL.G, 1, 'center');
+    drawText(ctx, (btn('next') ? btn('next') + ' ' : '') + 'RIDE LAYER: ' + (Sound.riding ? 'ON' : 'OFF'), VW / 2, 140, Sound.riding ? PAL.y : PAL.G, 1, 'center');
     // a little equalizer while a song plays
     if (S.playing) {
       for (let i = 0; i < 16; i++) {
@@ -29259,8 +30266,8 @@ Object.assign(Game, {
         ctx.fillRect(VW / 2 - 64 + i * 8, 168 - h, 6, h);
       }
     }
-    drawText(ctx, 'LEFT/RIGHT SONG  Z PLAY  Q STOP', VW / 2, VH - 34, PAL.w, 1, 'center');
-    drawText(ctx, 'UP/DOWN EFFECT  X PLAY EFFECT  ENTER BACK', VW / 2, VH - 24, PAL.w, 1, 'center');
+    drawText(ctx, btnText('LEFT/RIGHT SONG  {jump} PLAY  {prev} STOP'), VW / 2, VH - 34, PAL.w, 1, 'center');
+    drawText(ctx, btnText('UP/DOWN EFFECT  {run} PLAY EFFECT  {start} BACK'), VW / 2, VH - 24, PAL.w, 1, 'center');
   },
 
   // ---- attract demo ----------------------------------------------------------
@@ -29355,7 +30362,7 @@ Object.assign(Game, {
     }
     // button hints: the ones the recording holds right now light up
     const k = d.keys || '';
-    const hints = [['Z JUMP', 'B'], ['X RUN', 'Y'], ['Q E ITEM', 'LR'], ['C DROP', 's'], ['ENTER SATCHEL', 'S']];
+    const hints = [[btnText('{jump} JUMP'), 'B'], [btnText('{run} RUN'), 'Y'], [btnText('{prev} {next} ITEM'), 'LR'], [btnText('{drop} DROP'), 's'], [btnText('{start} SATCHEL'), 'S']].filter((h) => h[0]);
     const total = hints.reduce((a, h) => a + textWidth(h[0]) + 10, 0);
     let x = Math.floor((VW - total) / 2);
     this.panel(ctx, x - 4, VH - 15, total + 4, 13, 0.8);
@@ -29364,7 +30371,7 @@ Object.assign(Game, {
       drawText(ctx, label, x + 2, VH - 12, on ? PAL.y : PAL.G);
       x += textWidth(label) + 10;
     }
-    drawText(ctx, 'PRESS ANY KEY', VW - 6, 33, PAL.w, 1, 'right');
+    drawText(ctx, Input.device === 'key' ? 'PRESS ANY KEY' : 'PRESS ANY BUTTON', VW - 6, 33, PAL.w, 1, 'right');
   },
 
   // ---- Swallow Horn and Wayfarers' Rest ----------------------------------------
@@ -29473,7 +30480,7 @@ Object.assign(Game, {
       }
     });
     this.panel(ctx, 4, VH - 18, VW - 8, 14);
-    drawText(ctx, 'LEFT/RIGHT CHOOSE  Z ENTER THE GATE  X STAY', VW / 2, VH - 14, PAL.w, 1, 'center');
+    drawText(ctx, btnText('LEFT/RIGHT CHOOSE  {jump} ENTER THE GATE  {run} STAY'), VW / 2, VH - 14, PAL.w, 1, 'center');
   },
 });
 
@@ -29663,7 +30670,7 @@ const CAST = [
   { name: 'LATCH BUG', art: 'latch' },
   { name: 'HOOKHAND', art: 'hookhand' },
   { name: 'BOOT STEED', art: 'boot' },
-  { name: 'LUMO', art: 'lumo', size: 24 },
+  { name: 'LUMO', art: 'lumo', big: true },
   { name: 'SIR THORNHOG', art: 'boss', big: true },
   { name: 'THORN KNIGHT', art: 'tknight', big: true },
   { name: 'FROST KNIGHT', art: 'tknight', v: 1, big: true },
@@ -30368,7 +31375,7 @@ if (typeof Game !== 'undefined') Object.assign(Game, {
       drawText(ctx, 'SCORE ' + pad(s.score, 7) + '   STAR GEMS ' + gems + '/' + total, VW / 2, 104, PAL.G, 1, 'center');
       drawText(ctx, 'THANKS FOR PLAYING!', VW / 2, 118, PAL.c, 2, 'center');
     } else if (t > 60) drawText(ctx, 'THANKS FOR PLAYING!', VW / 2, 110, PAL.c, 2, 'center');
-    if (t > 90 && Math.floor(this.frame / 30) % 2 === 0) drawText(ctx, 'PRESS ENTER', VW / 2, 144, PAL.G, 1, 'center');
+    if (t > 90 && Math.floor(this.frame / 30) % 2 === 0) drawText(ctx, 'PRESS ' + btn('start'), VW / 2, 144, PAL.G, 1, 'center');
   },
 
   // was the game ever finished (the save is marked done)?
@@ -30410,6 +31417,8 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 (function () {
   const canvas = document.getElementById('game');
   function fit() {
+    // touch screens: src/touch.js places the picture and the controls around it
+    if (typeof TouchPad !== 'undefined' && TouchPad.active) { TouchPad.layout(); return; }
     const s = Math.min(window.innerWidth / VW, window.innerHeight / VH);
     const scale = s >= 2 ? Math.floor(s) : s;
     canvas.style.width = Math.floor(VW * scale) + 'px';
@@ -30418,39 +31427,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('resize', fit);
   fit();
 
-  // ---- touch controls ----
-  const touchCapable = 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
-  if (touchCapable) document.body.classList.add('touch');
-  const ptrs = new Map();
-  function refresh() {
-    const t = Object.create(null);
-    for (const v of ptrs.values()) for (const b of v) t[b] = true;
-    Input.touch = t;
-    for (const el of document.querySelectorAll('.tb')) el.classList.toggle('on', !!t[el.dataset.btn]);
-  }
-  function dpadDirs(el, x, y) {
-    const r = el.getBoundingClientRect();
-    const dx = x - (r.left + r.width / 2), dy = y - (r.top + r.height / 2);
-    const out = [];
-    const dead = r.width * 0.14;
-    if (dx < -dead) out.push('left');
-    if (dx > dead) out.push('right');
-    if (dy < -dead * 1.6) out.push('up');
-    if (dy > dead * 1.6) out.push('down');
-    return out;
-  }
-  function handle(e, el) {
-    e.preventDefault();
-    Sound.unlock();
-    if (e.type === 'pointerup' || e.type === 'pointercancel') ptrs.delete(e.pointerId);
-    else ptrs.set(e.pointerId, el.id === 'dpad' ? dpadDirs(el, e.clientX, e.clientY) : [el.dataset.btn]);
-    refresh();
-  }
-  for (const el of [document.getElementById('dpad'), ...document.querySelectorAll('.tb')]) {
-    for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
-      el.addEventListener(ev, (e) => { if (ev === 'pointermove' && !ptrs.has(e.pointerId)) return; handle(e, el); });
-    }
-  }
+  // ---- touch controls: src/touch.js (D-pad, JUMP / RUN / TWIRL, PAUSE, ITEM L / R, DROP) ----
   canvas.addEventListener('pointerdown', () => { window.focus(); Sound.unlock(); });
   // keys only reach an embedded page once it has focus: say so instead of ignoring them
   const focusBtn = document.getElementById('focus');
