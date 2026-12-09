@@ -14994,7 +14994,7 @@ const UNLOCKS = [
   { id: 'remix', zone: 7, name: 'REMIX MODE',
     what: 'Every course again, harder: less time, twice the foes, no checkpoint lanterns, and coins instead of power blocks in the second half.' },
   { id: 'golden', full: true, name: 'GOLDEN KIP', outfit: 'golden', label: 'GOLDEN',
-    what: 'For a 100% game: a golden outfit, and a gold star on the save.' },
+    what: 'For a 100% game: a golden outfit, and a gold star on the save. It also plays the true ending.' },
 ];
 // The Secret Zone level number of a course (0: not in the zone): LEVELS[k].zone,
 // or n for course 'W-n' of the world after the last map world (10-1 .. 10-7).
@@ -15239,7 +15239,7 @@ const SECRETS = (() => {
       world: gate >= 0 ? gate + 1 : WORLDS.length, kind: 'unlock', name: u.name, course: key || (u.full ? 'all' : 'zone'),
       hint: u.full ? 'FIND EVERYTHING.' : u.zone === UNLOCKS.filter((v) => v.zone).length ? 'CLEAR EVERY LEVEL OF THE SECRET ZONE.' : 'BEHIND A RIFT GATE.',
       how: (u.full
-        ? 'Reach 100% (every course, star gem, secret exit and secret of the game).'
+        ? 'Reach 100% (every star gem and secret of the game).'
         : key
           ? `Clear ${courseName(key)}, ${gate >= 0 ? `behind the Rift Gate of ${courseName(WORLDS[gate].secrets.R.from)}` : 'in the Secret Zone'}${last ? ', once every other level of the Secret Zone is cleared' : ''}.`
           : `Clear level ${u.zone} of the Secret Zone.`) +
@@ -27515,7 +27515,7 @@ const Game = {
   },
   // A castle, fortress or airship that closed after its clear because every secret of
   // the course was found too (save.sealed[course], set in finishLevel; a game over
-  // CONTINUE, resetWorld, keeps it). Normal courses never close. Walking over its
+  // resetWorld reopens it for the current world). Normal courses never close. Walking over its
   // node stays free; entering it is refused (updateMap).
   sealed(ch) {
     const k = WorldMap.keys[ch];
@@ -29482,7 +29482,7 @@ const Game = {
     // fall, #pause[=1] pauses the course (1: EXIT TO MAP chosen), #inv=N&act=M
     // opens the map satchel, #plume starts the course with the Tailwind Plume
     if (this.save && h.has('items')) {
-      this.save.items = h.get('items').split(',').filter((k) => ITEM_IDS[k] !== undefined).slice(0, SATCHEL_MAX);
+      this.save.items = h.get('items').split(',').filter((k) => ITEM_IDS[k] !== undefined || (typeof MAP_ITEMS !== "undefined" && MAP_ITEMS[k]) || k === "bell").slice(0, SATCHEL_MAX);
       this.save.ready = clamp(+h.get('ready') || 0, 0, Math.max(0, this.save.items.length - 1));
     }
     if (h.has('drop')) this.dropItem();
@@ -31902,15 +31902,16 @@ if (typeof SECRETS !== 'undefined') SECRETS.push(...mapFeatSecrets());
   const C = { clip: true }, o = (oc) => ({ oc });
   Object.assign(ART, {
     // Stonecracker: a stone-headed hammer
-    cracker: () => [l(3, 14, 10, 6, 1.2, 'b', o('B')), '|', q(6, 1.6, 8, 5.4, 1.2, 'g', o('k')), R(6, 1.6, 8, 1.6, 'G', C), R(11.4, 1.6, 2.6, 5.4, 'K', C)],
+    cracker: () => [l(3, 14, 9.4, 6.6, 1.7, 'b+', o('B-')), '|', q(4.6, 1.2, 10.4, 6, 1.3, 'G', o('k')), R(4.6, 1.2, 10.4, 1.8, 'w', C), R(11.6, 1.2, 3.4, 6, 'g', C), L(5.4, 4.6, 14, 4.6, 0.4, 'g', C)],
     // Lullaby Flute: a wooden flute and a floating note
     flute: (f) => [l(2, 14, 12.6, 6, 1.5, 'n', o('B')), ...[4.6, 7, 9.4].map((x) => E(x, 14 - (x - 2) * 0.75, 0.55, 0.55, 'B')),
       '|', e(11.6, 4.2 - (f % 2), 1.4, 1.1, 'c', o('k')), L(12.8, 4 - (f % 2), 12.8, 0.6 - (f % 2), 0.45, 'k')],
     // Mist Puff: a pale cloud puff
     mist: (f) => [e(5.6, 9.6, 4, 3.4, 'w', o('g')), e(10.2, 8.6 + (f % 2) * 0.4, 4.2, 3.8, 'w', o('g')), '|', E(8, 11.8, 6, 1.4, 'G', C), E(7, 7.4, 2.2, 1.1, 'a', C)],
     // Mooring Hook: an anchor with a ring and a stock
-    mooring: () => [l(8, 3.4, 8, 13, 1.1, 'K', o('k')), l(4.6, 5.4, 11.4, 5.4, 0.9, 'K', o('k')), e(8, 2.2, 1.6, 1.6, 'g', o('k')),
-      '|', p([2.6, 9.6, 4.4, 9.6, 8, 12.4, 11.6, 9.6, 13.4, 9.6, 8, 14.6], 'K', o('k')), E(7.4, 8, 0.4, 3, 'G')],
+    mooring: () => [l(8, 4, 8, 13.4, 1.3, 'G', o('k')), l(4, 5.8, 12, 5.8, 1.2, 'G', o('k')), l(8, 13.4, 3.4, 9.6, 1.2, 'G', o('k')), l(8, 13.4, 12.6, 9.6, 1.2, 'G', o('k')),
+      e(2.8, 8.8, 1.2, 1.2, 'G', o('k')), e(13.2, 8.8, 1.2, 1.2, 'G', o('k')),
+      '|', e(8, 2.4, 1.7, 1.7, 'w', o('k')), E(8, 2.4, 0.6, 0.6, 'k'), L(8, 5.4, 8, 12, 0.5, 'w', C)],
     // an empty chest: a puff of dust
     dud: (f) => [e(8, 10, 5 + (f % 2), 3, 'G', o('g')), E(6, 9, 2, 1, 'w', C)],
   });
