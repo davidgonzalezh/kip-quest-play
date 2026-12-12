@@ -1,7 +1,7 @@
 'use strict';
-// Kip's Quest offline cache, version ee5bc3aa6a42 (a new build changes this file,
+// Kip's Quest offline cache, version c7335d6ca7dd (a new build changes this file,
 // so the browser installs the new game and drops the old copy)
-const CACHE = 'kip-quest-ee5bc3aa6a42';
+const CACHE = 'kip-quest-c7335d6ca7dd';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-180.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
